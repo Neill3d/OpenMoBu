@@ -307,6 +307,9 @@ void PostProcessingManager::OnUIIdle(HISender pSender, HKEvent pEvent)
 	// rebuilt shader property schemes make, remove and associate FBProperties
 	PublishPendingSchemes();
 
+	// a selected variation of a user effect could be changed (or animated), show properties that it uses
+	EffectShaderUserObject::UpdateAllVariationPropertiesVisibility();
+
 	//
 #if BROADCAST_PREVIEW == 1
 	if (mSendPreview && nullptr != mSocketRecv)

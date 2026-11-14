@@ -210,3 +210,76 @@ TEST(ShaderPropertyStorageTest, DoubleBufferWriteCommitRead)
     ShaderPropertyStorage::PropertyValueMap emptyMap;
     EXPECT_FALSE(ShaderPropertyStorage::CheckPropertyExists(emptyMap, kPropHash));
 }
+
+// ---------------------------------------------------------------------------
+// Test — ShaderPropertyStorage: the shader variation travels with the values
+// ---------------------------------------------------------------------------
+// The evaluation thread writes which variation the values are collected for,
+// the render thread reads it back to pick the matching program. The marker
+// value has no location, so it must never be uploaded as a uniform.
+TEST(ShaderPropertyStorageTest, VariationRoundTrip)
+{
+    // no map or no marker means the first variation
+    EXPECT_EQ(ShaderPropertyStorage::ReadVariation(nullptr), 0);
+
+    ShaderPropertyStorage::PropertyValueMap values;
+    EXPECT_EQ(ShaderPropertyStorage::ReadVariation(&values), 0);
+
+    ShaderPropertyValue uniformValue(EPropertyType::FLOAT);
+    uniformValue.SetNameHash(42u);
+    uniformValue.SetLocation(3);
+    values.push_back(uniformValue);
+
+    ShaderPropertyStorage::WriteVariation(values, 2);
+    EXPECT_EQ(ShaderPropertyStorage::ReadVariation(&values), 2);
+
+    const auto marker = std::find_if(values.cbegin(), values.cend(), [](const ShaderPropertyValue& v)
+        {
+            return v.GetNameHash() == ShaderPropertyStorage::VARIATION_KEY;
+        });
+    ASSERT_NE(marker, values.cend());
+    EXPECT_LT(marker->GetLocation(), 0);
+    EXPECT_FALSE(marker->IsRequired());
+
+    // the marker travels through the double buffer like any other value
+    ShaderPropertyStorage storage;
+    constexpr uint32_t effectHash = 0x1234u;
+    storage.GetWritePropertyMap(effectHash) = values;
+    storage.CommitWrite(1);
+    EXPECT_EQ(ShaderPropertyStorage::ReadVariation(storage.GetReadPropertyMap(effectHash)), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Test — ShaderPropertyStorage: the number of passes of a list object slot
+// ---------------------------------------------------------------------------
+TEST(ShaderPropertyStorageTest, PassCountRoundTrip)
+{
+    EXPECT_EQ(ShaderPropertyStorage::ReadPassCount(nullptr), -1);
+
+    ShaderPropertyStorage::PropertyValueMap values;
+    EXPECT_EQ(ShaderPropertyStorage::ReadPassCount(&values), -1);
+
+    ShaderPropertyStorage::WriteVariation(values, 1);
+    ShaderPropertyStorage::WritePassCount(values, 3);
+    EXPECT_EQ(ShaderPropertyStorage::ReadPassCount(&values), 3);
+    EXPECT_EQ(ShaderPropertyStorage::ReadVariation(&values), 1);
+
+    for (const ShaderPropertyValue& value : values)
+    {
+        EXPECT_LT(value.GetLocation(), 0); // markers are never uploaded
+    }
+}
+
+// a list slot value keeps one value per object, GetNumberOfFloats tells the size
+TEST(ShaderPropertyValueTest, MultipleValues)
+{
+    ShaderPropertyValue value(EPropertyType::VEC3);
+    value.SetValue(1.0f, 2.0f, 3.0f);
+    EXPECT_EQ(value.GetNumberOfFloats(), 3u);
+
+    value.SetValues({ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f });
+    EXPECT_EQ(value.GetNumberOfFloats(), 6u);
+    // the first value is the first object
+    EXPECT_FLOAT_EQ(value.GetFloatData()[0], 1.0f);
+    EXPECT_FLOAT_EQ(value.GetFloatData()[3], 4.0f);
+}

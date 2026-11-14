@@ -42,6 +42,7 @@ namespace _ShaderPropertySchemeInternal
 		prop.SetFlag(PropertyFlag::IsColor, info.isColor);
 		prop.SetFlag(PropertyFlag::ConvertWorldToScreenSpace, info.isWorldToScreen);
 		prop.SetFlag(PropertyFlag::IsObjectSlot, info.isObjectSlot);
+		prop.SetFlag(PropertyFlag::IsObjectList, info.isObjectList);
 
 		if (info.isObjectCompanion)
 		{
@@ -103,7 +104,11 @@ namespace _ShaderPropertySchemeInternal
 		{ "cameraFocalLength", GL_FLOAT }, //!< camera focal length in mm
 		{ "cameraFov", GL_FLOAT }, //!< camera FieldOfView property in degrees
 		{ "cameraFocalLengthPx", GL_FLOAT }, //!< focal length in pixels of the view height
-		{ "cameraIsOrtho", GL_FLOAT } //!< 1 for an orthogonal camera
+		{ "cameraIsOrtho", GL_FLOAT }, //!< 1 for an orthogonal camera
+
+		{ "iPass", GL_INT }, //!< an index of the current pass
+		{ "iPassCount", GL_INT }, //!< number of passes of the effect
+		{ "iLocalTime", GL_FLOAT } //!< playback (timeline) time in seconds
 	};
 
 	static_assert(std::size(gSystemUniforms) == static_cast<size_t>(ShaderSystemUniform::COUNT),
@@ -533,16 +538,26 @@ int ShaderPropertyScheme::ReflectUniforms(const GLuint programId, bool doPopulat
 void ShaderPropertyScheme::AddImplicitObjectSlots()
 {
 	// NOTE: names are collected first, adding a property while iterating would invalidate the iteration
-	std::vector<std::string> missingSlots;
+	std::vector<std::pair<std::string, bool>> missingSlots; //!< a slot name and is it a list slot
 
 	for (const ShaderProperty& prop : properties)
 	{
 		if (!prop.HasFlag(PropertyFlag::IsObjectCompanion))
 			continue;
 
+		const bool isList = prop.HasFlag(PropertyFlag::IsObjectList);
 		const ShaderProperty* slot = FindPropertyByHash(prop.GetObjectSlotNameHash());
 		if (slot && slot->HasFlag(PropertyFlag::IsObjectSlot))
+		{
+			// <name>_object_<field> needs a single slot, <name>_objects_<field> needs a list slot
+			if (slot->HasFlag(PropertyFlag::IsObjectList) != isList)
+			{
+				LOGE("[ShaderPropertyScheme] uniform %s needs a %s object slot %s, but the slot is a %s one\n",
+					prop.GetUniformName(), isList ? "list" : "single", slot->GetName(), isList ? "single" : "list");
+				AddWarning();
+			}
 			continue;
+		}
 
 		if (slot)
 		{
@@ -552,26 +567,28 @@ void ShaderPropertyScheme::AddImplicitObjectSlots()
 			continue;
 		}
 
-		// <slot>_object_<field>, the slot property name is the part before "_object_"
+		// <slot>_object_<field> (or <slot>_objects_<field>), the slot property name is the part before the infix
 		const std::string_view uniformName(prop.GetUniformName());
-		const size_t infixPos = uniformName.rfind("_object_");
+		const size_t infixPos = uniformName.rfind(isList ? "_objects_" : "_object_");
 		if (infixPos == std::string_view::npos)
 			continue;
 
 		std::string slotName(uniformName.substr(0, infixPos));
-		if (std::find(begin(missingSlots), end(missingSlots), slotName) == end(missingSlots))
+		const auto isSameSlot = [&slotName](const std::pair<std::string, bool>& item) { return item.first == slotName; };
+		if (std::find_if(begin(missingSlots), end(missingSlots), isSameSlot) == end(missingSlots))
 		{
-			missingSlots.push_back(std::move(slotName));
+			missingSlots.emplace_back(std::move(slotName), isList);
 		}
 	}
 
-	for (const std::string& slotName : missingSlots)
+	for (const auto& [slotName, isList] : missingSlots)
 	{
 		ShaderProperty slotProp;
 		slotProp.SetGeneratedByUniform(true);
-		slotProp.SetUniformName(slotName + "_object");
+		slotProp.SetUniformName(slotName + (isList ? "_objects" : "_object"));
 		slotProp.SetType(EPropertyType::VEC3);
 		slotProp.SetFlag(PropertyFlag::IsObjectSlot, true);
+		slotProp.SetFlag(PropertyFlag::IsObjectList, isList);
 		slotProp.SetName(slotName);
 		// NOTE: no location, the slot uniform is not active, the property exists for the companion uniforms
 

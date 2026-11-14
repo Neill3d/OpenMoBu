@@ -52,7 +52,8 @@ enum class PropertyFlag : uint8_t
 	SKIP = 6, //!< this is for manual processing of property (like manual reading and setting value)
 	INVERT_VALUE = 7, //!< a given property value is going to be written as 1.0 - value to the uniform
 	IsObjectSlot = 8, //!< vec3 <name>_object uniform, an object slot property, the uniform gets the object world position
-	IsObjectCompanion = 9 //!< <name>_object_<field> uniform, no own property, the value comes from the object slot <name>
+	IsObjectCompanion = 9, //!< <name>_object_<field> uniform, no own property, the value comes from the object slot <name>
+	IsObjectList = 10 //!< a list object slot (<name>_objects) or its companion (<name>_objects_<field>), one object per pass
 };
 
 
@@ -101,6 +102,17 @@ struct SHADER_PROPERTY_CORE_API ShaderPropertyValue
 	}
 	inline void SetValue(float x, float y, float z, float w) {
 		value = std::array<float, 4>{ x, y, z, w };
+	}
+
+	//! several values of one uniform, a list object slot keeps one value per pass (see ObjectSlotList)
+	inline void SetValues(std::vector<float> valuesIn) {
+		value = std::move(valuesIn);
+	}
+	//! number of floats stored in the value (1..4 for a single value)
+	inline size_t GetNumberOfFloats() const {
+		return std::visit([](auto&& arg) -> size_t {
+			return arg.size();
+			}, value);
 	}
 
 	inline const float* GetFloatData() const {

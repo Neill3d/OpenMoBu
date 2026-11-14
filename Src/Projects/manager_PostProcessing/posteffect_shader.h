@@ -157,9 +157,13 @@ protected:
 	//  So the new scheme is used for rendering right away, but it gets associated with FBProperties
 	//  and becomes visible for the evaluation only in \ref PublishPendingSchemes, when both pipelines are stopped.
 
-	std::shared_ptr<const ShaderPropertyScheme> mRenderPropertyScheme; //!< the property scheme to use in render thread
-	std::shared_ptr<const ShaderPropertyScheme> mEvalPropertyScheme; //!< the property scheme to use in evaluation thread
-	std::shared_ptr<ShaderPropertyScheme> mPendingPropertyScheme; //!< a rebuilt scheme that is waiting to be published
+	// NOTE: there is one scheme per variation. Every variation is a separate program with own uniform locations,
+	//  so all schemes are rebuilt and published together and a variation switch doesn't need a rebuild
+
+	using SchemeList = std::vector<std::shared_ptr<const ShaderPropertyScheme>>;
+	SchemeList mRenderPropertySchemes; //!< property schemes to use in render thread, one per variation
+	SchemeList mEvalPropertySchemes; //!< property schemes to use in evaluation thread, one per variation
+	std::vector<std::shared_ptr<ShaderPropertyScheme>> mPendingPropertySchemes; //!< rebuilt schemes that are waiting to be published
 	//!< a component to associate the pending scheme with (the owner or the post process data),
 	//!<  it is validated when published, the component could be destroyed in between (file new)
 	//!< NOTE: not an SDK handle on purpose, a shader could be destroyed after the SDK is shut down
@@ -181,7 +185,9 @@ public:
 protected:
 
 	ShaderPropertyProxy UseMaskingProperty;
-	
+	//!< a common property of the component that selects a variation, it has no uniform
+	ShaderPropertyProxy VariationProperty;
+
 	// register common properties, like use masking, masking channel, top/bottom clipping, etc.
 	void MakeCommonProperties(ShaderPropertyScheme* scheme);
 
@@ -197,10 +203,14 @@ protected:
 
 public:
 	
-	//! the property scheme for the render thread (uniform locations, override uniforms)
-	const ShaderPropertyScheme* GetPropertySchemePtr() const { return mRenderPropertyScheme.get(); }
-	//! the property scheme for the evaluation thread (collecting values from FBProperties)
-	const ShaderPropertyScheme* GetEvalPropertySchemePtr() const { return mEvalPropertyScheme.get(); }
+	//! the property scheme of the current variation for the render thread (uniform locations, override uniforms)
+	const ShaderPropertyScheme* GetPropertySchemePtr() const;
+	//! the property scheme of the evaluated variation for the evaluation thread (collecting values from FBProperties)
+	const ShaderPropertyScheme* GetEvalPropertySchemePtr() const;
+	//! the property scheme of the given variation for the evaluation thread
+	const ShaderPropertyScheme* GetEvalPropertySchemePtr(int variationIndex) const;
+	//! number of evaluation schemes (variations) that are published
+	int GetNumberOfEvalPropertySchemes() const { return static_cast<int>(mEvalPropertySchemes.size()); }
 
 	/// process all shaders with a rebuilt property scheme. It makes and removes FBProperties (a UI change),
 	///  so call it in the UI thread and only when the evaluation of effect contexts is blocked
@@ -215,11 +225,11 @@ public:
 	const ShaderProperty* FindPropertyByUniformName(const std::string_view name) const;
 
 	//! is being called after \ref Load is succeed
-	//!  so we could initialized some property or system uniform locations
+	//!  so we could initialized some property or system uniform locations of the given variation program
 	bool InitializeUniforms(ShaderPropertyScheme* scheme, int variationIndex);
 
-	// apply default values to a shader uniforms
-	void UploadDefaultValues(ShaderPropertyScheme* scheme);
+	// apply default values to uniforms of the given variation program
+	void UploadDefaultValues(ShaderPropertyScheme* scheme, int variationIndex);
 
 	/**
 	* When one of the uniforms is a texture which is connected to a result of another effect,
@@ -234,24 +244,47 @@ protected:
 	// upload system uniforms (resolution, time, camera, etc.) of the bound program, render thread only
 	void	BindSystemUniforms(const PostEffectRenderContext& renderContext, const PostEffectContextProxy* effectContext) const;
 	void	TryUseGlobalMasking(const PostEffectContextProxy* effectContext) const;
+	// upload the iPass system uniform of the bound program, render thread only
+	void	BindPassUniforms(int passIndex) const;
 
 	inline GLint GetSystemUniformLoc(ShaderSystemUniform u) const noexcept {
-		return mRenderPropertyScheme->GetSystemUniformLoc(u);
+		return GetPropertySchemePtr()->GetSystemUniformLoc(u);
 	}
 
 protected:
 
-	// variances of post effect
+	// variations of post effect
+	// NOTE: a variation is selected in the evaluation thread (see \ref GetVariationPropertyName) and it's stored
+	//  together with the collected property values, so the render thread uses the program that matches the values
 
-	int mCurrentVariation{ 0 }; //!< current variance of a shader program
+	int mCurrentVariation{ 0 }; //!< render thread, the variation of the shader program that is rendered
+	mutable std::atomic<int> mEvalVariation{ 0 }; //!< evaluation thread, the variation that property values are collected for
 	bool bIsNeedToUpdatePropertyScheme{ false };
 	bool isActive{ true };
 	// variations of shader program for the given effect
 	std::vector<std::unique_ptr<GLSLShaderProgram>>	mVariations;
 
+	//! evaluation thread, read the variation property (see \ref GetVariationPropertyName) of the component
+	//!  the value is not clamped, an out of range or not loaded variation falls back to 0 in the caller
+	int ReadVariationProperty(FBComponent* component, const PostEffectContextProxy* effectContext) const;
+
+	//! render thread, select the variation of the program to render, an out of range index falls back to 0
 	void SetCurrentVariation(const int index);
 	inline int GetCurrentVariation() const noexcept { return mCurrentVariation; }
+	//! evaluation thread, a variation that the property values are collected for
+	inline int GetEvalVariation() const noexcept { return mEvalVariation.load(std::memory_order_acquire); }
 	void FreeShaders();
+
+public:
+	//! render thread, keep the given number of variation slots (programs of extra slots are released)
+	void SetNumberOfVariationSlots(int count);
+	//! render thread, release a program of the variation, the slot stays (a variation that has failed to load)
+	void ResetVariation(int variationIndex);
+
+protected:
+
+	//! a program of the given variation or nullptr
+	GLSLShaderProgram* GetVariationShaderPtr(int variationIndex) const;
 
 	friend class ShaderPropertyWriter;
 
@@ -267,6 +300,9 @@ protected:
 	//!< TODO: masking property in the UI, should we move it into input connection ?!
 	virtual const char* GetUseMaskingPropertyName() const = 0;
 	virtual const char* GetMaskingChannelPropertyName() const = 0;
+	//!< an enum (or an int) property of the component that selects the variation (0 is the first one),
+	//!<  nullptr for an effect with one variation. The property is a part of the common properties (see MakeCommonProperties)
+	virtual const char* GetVariationPropertyName() const { return nullptr; }
 	//!< if true, once shader is loaded, let's inspect all the uniforms and make properties from them
 	virtual bool DoPopulatePropertiesFromUniforms() const = 0;
 

@@ -62,8 +62,8 @@ set (SHADERS
     GLSL/insert_image_crop.glslf
     GLSL/insert_masking.glslf
     GLSL/lensFlare.fsh
-    GLSL/lensFlareAnamorphic.fsh
-    GLSL/lensFlareBubble.fsh
+    GLSL/lensFlare_anamorphic.fsh
+    GLSL/lensFlare_bubble.fsh
     GLSL/mix.fsh
     GLSL/motionblur.fsh
     GLSL/scene_masked.glslf
@@ -224,6 +224,7 @@ set (POSTEFFECTSTESTS
     tests/posteffectbase_shaderproperty_tests.cpp
     tests/shaderproperty_naming_tests.cpp
     tests/shaderproperty_generation_tests.cpp
+    tests/shadervariations_tests.cpp
     tests/test_stubs.cpp
     # the uniform naming rules have no fbsdk or GL dependencies, compiled into the tests directly
     shaderproperty_naming.h

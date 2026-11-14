@@ -60,6 +60,13 @@ struct PostEffectRenderContext
 	bool OverrideUniform(const ShaderPropertyScheme* propertyScheme, const ShaderPropertyProxy shaderProperty, 
 		float x, float y, float z, float w);
 
+	//! override with a copy of a collected value (its location is of the rendered program)
+	void OverrideUniformValue(const ShaderPropertyValue& value)
+	{
+		if (value.GetLocation() >= 0)
+			overrideUniforms.push_back(value);
+	}
+
 	// upload from a given map and apply override uniforms after that
 	void UploadUniforms(GLuint programId, const ShaderPropertyStorage::PropertyValueMap* uniformsMap, bool skipTextureProperties) const;
 

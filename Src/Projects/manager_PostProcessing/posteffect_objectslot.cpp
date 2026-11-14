@@ -13,22 +13,56 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 #include "shaderproperty_scheme.h"
 #include "shaderproperty_value.h"
 
+#include <algorithm>
 #include <cmath>
+
+namespace
+{
+	// values of one model, evaluated for the current frame
+	void ReadObjectSlotModel(ObjectSlotData& out, FBModel* model, const PostEffectContextProxy* effectContext);
+};
 
 void ReadObjectSlot(ObjectSlotData& out, FBProperty* slotProperty, const PostEffectContextProxy* effectContext)
 {
-	out = ObjectSlotData();
+	ObjectSlotList list;
+	ReadObjectSlotList(list, slotProperty, false, effectContext);
+	out = list.GetObject(0);
+}
+
+void ReadObjectSlotList(ObjectSlotList& out, FBProperty* slotProperty, bool isList, const PostEffectContextProxy* effectContext)
+{
+	out.isList = isList;
+	out.objects.clear();
 
 	if (!slotProperty || !effectContext || !FBIS(slotProperty, FBPropertyListObject))
 		return;
 
 	FBPropertyListObject* listProperty = FBCast<FBPropertyListObject>(slotProperty);
-	FBComponent* component = (listProperty && listProperty->GetCount() > 0) ? listProperty->GetAt(0) : nullptr;
-	// NOTE: FBCast doesn't validate the type, the slot has no class filter and any object could be connected
-	if (!FBIS(component, FBModel))
-		return;
+	const int count = (listProperty) ? listProperty->GetCount() : 0;
 
-	FBModel* model = static_cast<FBModel*>(component);
+	for (int i = 0; i < count; ++i)
+	{
+		FBComponent* component = listProperty->GetAt(i);
+		// NOTE: FBCast doesn't validate the type, the slot has no class filter and any object could be connected,
+		//  a non-model connection is skipped (it doesn't make a pass)
+		if (!FBIS(component, FBModel))
+			continue;
+
+		ObjectSlotData data;
+		ReadObjectSlotModel(data, static_cast<FBModel*>(component), effectContext);
+		out.objects.push_back(data);
+
+		// a single slot uses the first model only
+		if (!isList)
+			break;
+	}
+}
+
+namespace
+{
+void ReadObjectSlotModel(ObjectSlotData& out, FBModel* model, const PostEffectContextProxy* effectContext)
+{
+	out = ObjectSlotData();
 
 	FBEvaluateInfo* evaluateInfo = effectContext->GetEvaluateInfo();
 
@@ -81,6 +115,7 @@ void ReadObjectSlot(ObjectSlotData& out, FBProperty* slotProperty, const PostEff
 		out.screen[2] = static_cast<float>(-viewZ);
 	}
 }
+};
 
 void WriteObjectSlotValue(ShaderPropertyValue& value, const ObjectSlotData& data, ObjectSlotField field)
 {
@@ -106,7 +141,72 @@ void WriteObjectSlotValue(ShaderPropertyValue& value, const ObjectSlotData& data
 	}
 }
 
-ObjectSlotData ObjectSlotCache::Get(const ShaderPropertyScheme* scheme, uint32_t slotNameHash, const PostEffectContextProxy* effectContext,
+int GetObjectSlotFieldSize(ObjectSlotField field)
+{
+	switch (field)
+	{
+	case ObjectSlotField::Position:
+	case ObjectSlotField::Color:
+	case ObjectSlotField::Screen:
+		return 3;
+	case ObjectSlotField::Intensity:
+	case ObjectSlotField::Connected:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+void WriteObjectSlotListValue(ShaderPropertyValue& value, const ObjectSlotList& list, ObjectSlotField field)
+{
+	// NOTE: the first object is the value of the first pass, the stored value starts with it,
+	//  so a single pass (and a regular upload) gets the first object without any special handling
+	if (!list.isList)
+	{
+		WriteObjectSlotValue(value, list.GetObject(0), field);
+		return;
+	}
+
+	const int fieldSize = GetObjectSlotFieldSize(field);
+	if (fieldSize <= 0)
+		return;
+
+	std::vector<float> values;
+	values.reserve(static_cast<size_t>(fieldSize) * (list.objects.size() + 1));
+
+	ShaderPropertyValue temp(value);
+	for (size_t i = 0; i <= list.objects.size(); ++i)
+	{
+		// the last one is an empty slot, for passes without an object
+		const ObjectSlotData data = (i < list.objects.size()) ? list.objects[i] : ObjectSlotData();
+		WriteObjectSlotValue(temp, data, field);
+		const float* data_ptr = temp.GetFloatData();
+		values.insert(values.end(), data_ptr, data_ptr + fieldSize);
+	}
+
+	value.SetValues(std::move(values));
+}
+
+bool GetObjectSlotPassValue(const ShaderPropertyValue& value, int componentCount, int passIndex, float* out)
+{
+	const int floatCount = static_cast<int>(value.GetNumberOfFloats());
+	// a list value has at least two values, an object and an empty slot
+	if (componentCount <= 0 || floatCount < 2 * componentCount || (floatCount % componentCount) != 0)
+		return false;
+
+	const int valueCount = floatCount / componentCount;
+	// passes beyond the list get the empty slot (the last value)
+	const int index = (passIndex >= 0 && passIndex < valueCount - 1) ? passIndex : valueCount - 1;
+
+	const float* data = value.GetFloatData();
+	for (int i = 0; i < componentCount; ++i)
+	{
+		out[i] = data[index * componentCount + i];
+	}
+	return true;
+}
+
+ObjectSlotList ObjectSlotCache::Get(const ShaderPropertyScheme* scheme, uint32_t slotNameHash, const PostEffectContextProxy* effectContext,
 	FBComponent* lookupComponent)
 {
 	for (const auto& entry : mEntries)
@@ -118,14 +218,21 @@ ObjectSlotData ObjectSlotCache::Get(const ShaderPropertyScheme* scheme, uint32_t
 	// NOTE: a slot without an associated FBProperty (or without a connection) gives values of an empty slot
 	const ShaderProperty* slot = (scheme) ? scheme->FindPropertyByHash(slotNameHash) : nullptr;
 	FBProperty* slotProperty = nullptr;
+	bool isList = false;
 	if (slot && slot->HasFlag(PropertyFlag::IsObjectSlot))
 	{
 		slotProperty = (lookupComponent) ? ShaderPropertyScheme::FindFBProperty(lookupComponent, *slot) : slot->GetFBProperty();
+		isList = slot->HasFlag(PropertyFlag::IsObjectList);
 	}
 
-	ObjectSlotData data;
-	ReadObjectSlot(data, slotProperty, effectContext);
+	ObjectSlotList list;
+	ReadObjectSlotList(list, slotProperty, isList, effectContext);
 
-	mEntries.emplace_back(slotNameHash, data);
-	return data;
+	if (isList)
+	{
+		mListObjectCount = std::max(mListObjectCount, static_cast<int>(list.objects.size()));
+	}
+
+	mEntries.emplace_back(slotNameHash, list);
+	return list;
 }

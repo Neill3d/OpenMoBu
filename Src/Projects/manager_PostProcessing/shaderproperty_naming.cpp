@@ -13,6 +13,7 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 namespace
 {
 	constexpr std::string_view OBJECT_COMPANION_INFIX{ "_object_" };
+	constexpr std::string_view OBJECT_LIST_COMPANION_INFIX{ "_objects_" };
 
 	bool EndsWith(std::string_view name, std::string_view postfix)
 	{
@@ -49,21 +50,18 @@ namespace
 		{ UniformBaseType::Vec2, "_wstoss", &UniformNameInfo::isWorldToScreen },
 		{ UniformBaseType::Vec3, "_color", &UniformNameInfo::isColor },
 		{ UniformBaseType::Vec4, "_color", &UniformNameInfo::isColor },
-		{ UniformBaseType::Vec3, "_object", &UniformNameInfo::isObjectSlot }
+		{ UniformBaseType::Vec3, "_object", &UniformNameInfo::isObjectSlot },
+		{ UniformBaseType::Vec3, "_objects", &UniformNameInfo::isObjectList }
 	};
-};
 
-UniformNameInfo ParseUniformName(std::string_view uniformName, UniformBaseType type)
-{
-	UniformNameInfo info;
-
-	// 1. object slot companion, <slot>_object_<field>
-	// NOTE: it is checked before postfix rules, otherwise <slot>_object_color would be taken as a color picker
-
-	const size_t infixPos = uniformName.rfind(OBJECT_COMPANION_INFIX);
-	if (infixPos != std::string_view::npos && infixPos > 0)
+	// <slot><infix><field>, returns false when the name has no companion field after the infix
+	bool ParseCompanion(UniformNameInfo& info, std::string_view uniformName, UniformBaseType type, std::string_view infix)
 	{
-		const std::string_view field = uniformName.substr(infixPos + OBJECT_COMPANION_INFIX.size());
+		const size_t infixPos = uniformName.rfind(infix);
+		if (infixPos == std::string_view::npos || infixPos == 0)
+			return false;
+
+		const std::string_view field = uniformName.substr(infixPos + infix.size());
 
 		for (const CompanionRule& rule : companionRules)
 		{
@@ -82,8 +80,28 @@ UniformNameInfo ParseUniformName(std::string_view uniformName, UniformBaseType t
 			{
 				info.isInvalidCompanion = true;
 			}
-			return info;
+			return true;
 		}
+		return false;
+	}
+};
+
+UniformNameInfo ParseUniformName(std::string_view uniformName, UniformBaseType type)
+{
+	UniformNameInfo info;
+
+	// 1. object slot companion, <slot>_object_<field>
+	// NOTE: it is checked before postfix rules, otherwise <slot>_object_color would be taken as a color picker
+
+	// NOTE: "_object_" is not a part of "_objects_", the infixes don't overlap
+	if (ParseCompanion(info, uniformName, type, OBJECT_LIST_COMPANION_INFIX))
+	{
+		info.isObjectList = true;
+		return info;
+	}
+	if (ParseCompanion(info, uniformName, type, OBJECT_COMPANION_INFIX))
+	{
+		return info;
 	}
 
 	// 2. postfix rules
@@ -98,6 +116,12 @@ UniformNameInfo ParseUniformName(std::string_view uniformName, UniformBaseType t
 			name = uniformName.substr(0, uniformName.size() - rule.postfix.size());
 			break;
 		}
+	}
+
+	// a list slot is an object slot that takes several objects
+	if (info.isObjectList)
+	{
+		info.isObjectSlot = true;
 	}
 
 	// a glsl bool is always a checkbox, with or without the _flag postfix

@@ -23,9 +23,8 @@ class ShaderPropertyWriter
 public:
     ShaderPropertyWriter(const PostEffectBufferShader* shader, PostEffectContextProxy* context)
         : mEffectHash(shader->GetNameHash())
-        , mVariation(shader->GetCurrentVariation())
     {
-        // NOTE: values are written during evaluation, so the evaluation scheme is used
+        // NOTE: values are written during evaluation, so the evaluation scheme (of the evaluated variation) is used
         scheme = shader->GetEvalPropertySchemePtr();
         mWriteMap = context->GetEffectPropertyValueMap(mEffectHash);
     }
@@ -48,5 +47,4 @@ private:
     const ShaderPropertyScheme* scheme{ nullptr };
     ShaderPropertyStorage::PropertyValueMap* mWriteMap{ nullptr };
     uint32_t mEffectHash;
-    int32_t mVariation;
 };

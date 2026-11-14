@@ -72,6 +72,10 @@ enum class ShaderSystemUniform : uint8_t
 	CAMERA_FOCAL_LENGTH_PX,	//!< float, focal length in pixels of the view height, 0 for an orthogonal camera
 	CAMERA_IS_ORTHO,		//!< float [0; 1], 1 for an orthogonal camera
 
+	iPASS,			//!< int, an index of the current pass [0; iPassCount)
+	iPASS_COUNT,	//!< int, number of passes of the effect
+	iLOCAL_TIME,	//!< float, playback (timeline) time in seconds
+
 	COUNT
 };
 

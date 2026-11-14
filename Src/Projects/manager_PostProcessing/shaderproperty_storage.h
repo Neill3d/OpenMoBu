@@ -56,6 +56,70 @@ public:
         propertyMap.emplace_back(std::move(propValue));
     }
 
+    /**
+     * A reserved key of the value that stores which shader variation the values are collected for.
+     *  The value has no location, so it's never uploaded as a uniform
+     */
+    static constexpr uint32_t VARIATION_KEY{ 0xFFFFFFFFu };
+
+    static void WriteVariation(PropertyValueMap& valuesMap, int variationIndex)
+    {
+        ShaderPropertyValue value(EPropertyType::INT);
+        value.SetNameHash(VARIATION_KEY);
+        value.SetLocation(-1);
+        value.SetRequired(false);
+        value.SetValue(variationIndex);
+        valuesMap.emplace_back(std::move(value));
+    }
+
+    /**
+     * A reserved key of the value that stores a number of passes defined by the values
+     *  (a number of objects connected to a list object slot), the value is never uploaded as a uniform
+     */
+    static constexpr uint32_t PASS_COUNT_KEY{ 0xFFFFFFFEu };
+
+    static void WritePassCount(PropertyValueMap& valuesMap, int passCount)
+    {
+        ShaderPropertyValue value(EPropertyType::INT);
+        value.SetNameHash(PASS_COUNT_KEY);
+        value.SetLocation(-1);
+        value.SetRequired(false);
+        value.SetValue(passCount);
+        valuesMap.emplace_back(std::move(value));
+    }
+
+    //! a number of passes defined by the values, -1 when it's not defined
+    static int ReadPassCount(const PropertyValueMap* valuesMap)
+    {
+        if (!valuesMap)
+            return -1;
+
+        for (const ShaderPropertyValue& value : *valuesMap)
+        {
+            if (value.GetNameHash() == PASS_COUNT_KEY)
+            {
+                return static_cast<int>(value.GetFloatData()[0]);
+            }
+        }
+        return -1;
+    }
+
+    //! a variation the values are collected for, 0 when it's not defined
+    static int ReadVariation(const PropertyValueMap* valuesMap)
+    {
+        if (!valuesMap)
+            return 0;
+
+        for (const ShaderPropertyValue& value : *valuesMap)
+        {
+            if (value.GetNameHash() == VARIATION_KEY)
+            {
+                return static_cast<int>(value.GetFloatData()[0]);
+            }
+        }
+        return 0;
+    }
+
     static bool CheckPropertyExists(const PropertyValueMap& valuesMap, uint32_t propertyHash)
     {
         auto iter = std::find_if(cbegin(valuesMap), cend(valuesMap), [propertyHash](const ShaderPropertyValue& value)

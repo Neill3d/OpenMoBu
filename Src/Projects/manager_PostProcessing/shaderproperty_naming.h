@@ -39,6 +39,9 @@ enum class ObjectSlotField : uint8_t
 	Connected	//!< float, <slot>_object_connected, 1 when an object is connected
 };
 
+// NOTE: a list slot <name>_objects has the same companions, named <name>_objects_<field>,
+//  in a pass i they get values of the object i of the list
+
 // what a uniform name and type mean for a user property
 struct UniformNameInfo
 {
@@ -50,6 +53,7 @@ struct UniformNameInfo
 	bool isWorldToScreen{ false };	//!< _wstoss, a world position converted into a screen position
 
 	bool isObjectSlot{ false };		//!< vec3 <name>_object, an object slot property <name>
+	bool isObjectList{ false };		//!< vec3 <name>_objects (a list slot) or <name>_objects_<field> (its companion), one object per pass
 
 	bool isObjectCompanion{ false };	//!< <name>_object_<field>, filled from the object slot <name>
 	ObjectSlotField companionField{ ObjectSlotField::None };

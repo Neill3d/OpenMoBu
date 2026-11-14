@@ -16,7 +16,9 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 #include "posteffect_shader.h"
 
 #include "glslShaderProgram.h"
+#include <algorithm>
 #include <atomic>
+#include <vector>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -104,8 +106,8 @@ public:
 	UserBufferShader(EffectShaderUserObject* UserObject);
 	virtual ~UserBufferShader() = default;
 
-	/// number of variations of the same effect, but with a different algorithm (for instance, 3 ways of making a lens flare effect)
-	virtual int GetNumberOfVariations() const override { return 1; }
+	/// the base shader and its variation files (see ShaderVariations), the number of loaded slots
+	virtual int GetNumberOfVariations() const override { return std::max(1, static_cast<int>(mVariations.size())); }
 
 	//! an effect public name
 	virtual const char* GetName() const override;
@@ -118,7 +120,10 @@ public:
 	/// new feature to have several passes for a specified effect
 	virtual int GetNumberOfPasses() const override;
 
-	//! initialize a specific path for drawing
+	//! a list object slot defines the number of passes, read it from the collected values
+	void OnRenderBegin(PostEffectRenderContext& renderContextParent, PostEffectContextProxy* effectContext) override;
+
+	//! list object slot values of the pass object
 	virtual bool OnRenderPassBegin(const int pass, PostEffectRenderContext& renderContext, PostEffectContextProxy* effectContext) override;
 
 protected:
@@ -141,13 +146,29 @@ protected:
 	//! grab from UI all needed parameters to update effect state (uniforms) during evaluation
 	virtual bool OnCollectUI(PostEffectContextProxy* effectContext, int maskIndex) const override;
 
+	//! the Variation enum property of the user object
+	const char* GetVariationPropertyName() const override;
+
 	//! a callback event to process a property added, so that we could make and associate component's FBProperty with it
 	virtual void OnPropertySchemeUpdated(ShaderPropertyScheme* newScheme, const ShaderPropertyScheme* oldScheme) override;
-	//! publish a pending scheme or process a request to remove unused properties
+	//! publish pending schemes or process a request to remove unused properties
 	virtual void PublishPendingScheme() override;
-	//! the new scheme is ready and associated with FBProperties, here we know how many problems have been found
-	virtual void OnPropertySchemeAssociated(const ShaderPropertyScheme* newScheme) override;
 
+private:
+	//! property types claimed by variations during one publish, a uniform of another variation
+	//!  with the same name and a different type is skipped (a property can't have two types)
+	std::unordered_map<uint32_t, FBPropertyType> mClaimedPropertyTypes;
+
+	//! number of objects connected to list object slots (one pass per object), -1 without a list slot
+	//!  written in the render thread, read in UI to show the number in the Number Of Passes property
+	std::atomic<int> mObjectPassCount{ -1 };
+
+public:
+	//! a number of passes defined by list object slots, -1 when the user defines the number of passes
+	int GetObjectPassCount() const { return mObjectPassCount.load(std::memory_order_acquire); }
+
+	//! an upper limit of passes made by a list object slot
+	static constexpr int MAX_OBJECT_PASSES{ 64 };
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -203,6 +224,15 @@ public: // PROPERTIES
 	// compile fragment shader with a ShaderToy compatibility
 	FBPropertyBool				UseShaderToyCompatibility;
 
+	// variations are files next to the shader file, named <shader>_<name>, for example blur_soft.glslf for blur.glslf
+	FBPropertyBool				UseVariations; //!< look for variation files on a shader reload
+	FBPropertyString			VariationNames; //!< saved order of variation names, so an added or a missing file doesn't renumber others
+
+	//! an enum "Variation" (not animatable) is a dynamic property (an enum list of variation names is filled on a shader load),
+	//!  the first item is the shader file, others follow the order of Variation Names
+	static constexpr const char* VARIATION_PROPERTY_NAME = "Variation";
+	FBProperty* FindVariationProperty();
+
 public:
 
 	bool RequestShadersReload();
@@ -230,11 +260,33 @@ public:
 	bool IsRemoveUnusedPropertiesRequested() const { return mRemoveUnusedRequested.load(std::memory_order_acquire); }
 	// number of shader properties that the current shader doesn't use
 	int GetUnusedPropertyCount() const { return mUnusedPropertyCount.load(std::memory_order_acquire); }
-	// count (and remove if requested) properties that are not used by the given scheme, call when pipelines are stopped
-	void UpdateUnusedProperties(const ShaderPropertyScheme& scheme, bool doRemove);
+	// count (and remove if requested) properties that none of the given schemes (variations) use, call when pipelines are stopped
+	void UpdateUnusedProperties(const std::vector<const ShaderPropertyScheme*>& schemes, bool doRemove);
+
+	/// UI thread, hide properties of uniforms that other variations have, but the selected variation doesn't use.
+	///  Properties are kept (with values and animation), so they come back on a switch to a variation that uses them.
+	///  @param force update even if the selected variation hasn't changed (a new property scheme is published)
+	void UpdateVariationPropertiesVisibility(bool force);
+	/// UI thread, for every user effect object, a selected variation could be changed
+	static void UpdateAllVariationPropertiesVisibility();
+
+	/// UI thread, a list object slot defines the number of passes, show it in Number Of Passes (read only),
+	///  the user value is restored when the passes are not defined by a list slot anymore
+	void UpdateNumberOfPassesProperty();
 
 	// a property that is published by the object itself (not made from a shader uniform)
 	bool IsStaticPropertyName(const char* name) const;
+
+	// variations found on the last shader load, thread-safe
+	struct VariationsInfo
+	{
+		std::vector<std::string> names; //!< names of variations 1.., the variation 0 is the shader file
+		std::vector<std::string> failedNames; //!< variations that are missing or have failed to compile
+	};
+	VariationsInfo GetVariationsInfo() const;
+	// UI thread, when pipelines are stopped, write the merged variation names into the Variation Names property
+	//  and update the Variation enum items
+	void ApplyPendingVariationNames();
 
 	// a hash of the object full name, the key of effect property values. It is cached,
 	//  because it is requested several times per frame from evaluation and render threads
@@ -269,6 +321,23 @@ protected:
 	mutable std::atomic<bool>		mNameHashDirty{ true };
 	mutable std::mutex				mNameHashMutex;
 	std::string			mStatusText; //!< storage for a string that is returned from the Status property getter
+
+	// NOTE: variations are loaded in the render thread, the info is read from UI
+	mutable std::mutex	mVariationsMutex;
+	VariationsInfo		mVariationsInfo;
+	std::string			mPendingVariationNames; //!< merged names to write into the Variation Names property
+	bool				mHasPendingVariationNames{ false };
+	std::vector<std::string> mPendingVariationItems; //!< items of the Variation enum
+	bool				mHasPendingVariationItems{ false };
+
+	int					mVisibleVariation{ -1 }; //!< UI thread, a variation that property visibility is updated for
+	bool				mIsPropertyViewReloadPending{ false }; //!< UI thread, hidden flags are changed, reselect to rebuild the property view
+
+	bool				mIsNumberOfPassesBySystem{ false }; //!< UI thread, Number Of Passes shows a number of list slot objects
+	int					mUserNumberOfPasses{ 1 }; //!< UI thread, a user value of Number Of Passes, restored when the system releases it
+
+	// load variation files of the shader, the base shader is already loaded as the variation 0
+	void LoadVariations(const std::filesystem::path& vertexPath, const std::filesystem::path& fragmentPath);
 
 	//! names of properties published in FBCreate, shader uniforms must not touch them
 	std::unordered_set<std::string> mStaticPropertyNames;

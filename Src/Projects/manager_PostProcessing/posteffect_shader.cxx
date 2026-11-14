@@ -64,8 +64,63 @@ namespace _PostEffectBufferShaderInternal
 PostEffectBufferShader::PostEffectBufferShader(FBComponent* ownerIn)
 	: mOwner(ownerIn)
 {
-	mRenderPropertyScheme = std::make_shared<const ShaderPropertyScheme>();
-	mEvalPropertyScheme = mRenderPropertyScheme;
+	// NOTE: there is always at least one (empty) scheme, so scheme accessors never return nullptr
+	mRenderPropertySchemes.push_back(std::make_shared<const ShaderPropertyScheme>());
+	mEvalPropertySchemes = mRenderPropertySchemes;
+}
+
+const ShaderPropertyScheme* PostEffectBufferShader::GetPropertySchemePtr() const
+{
+	const int index = (mCurrentVariation >= 0 && mCurrentVariation < static_cast<int>(mRenderPropertySchemes.size()))
+		? mCurrentVariation : 0;
+	return mRenderPropertySchemes[index].get();
+}
+
+const ShaderPropertyScheme* PostEffectBufferShader::GetEvalPropertySchemePtr() const
+{
+	return GetEvalPropertySchemePtr(GetEvalVariation());
+}
+
+const ShaderPropertyScheme* PostEffectBufferShader::GetEvalPropertySchemePtr(int variationIndex) const
+{
+	const int index = (variationIndex >= 0 && variationIndex < static_cast<int>(mEvalPropertySchemes.size()))
+		? variationIndex : 0;
+	return mEvalPropertySchemes[index].get();
+}
+
+int PostEffectBufferShader::ReadVariationProperty(FBComponent* component, const PostEffectContextProxy* effectContext) const
+{
+	if (!GetVariationPropertyName())
+		return 0;
+
+	// NOTE: every variation has the common properties, the first scheme is always there
+	const ShaderPropertyScheme* scheme = GetEvalPropertySchemePtr(0);
+	const ShaderProperty* shaderProperty = (scheme) ? scheme->GetProperty(VariationProperty) : nullptr;
+	if (!shaderProperty)
+		return 0;
+
+	// scene components could be destroyed since the scheme was associated, find the property by name then
+	FBProperty* fbProperty = (scheme->IsAssociationCurrent())
+		? shaderProperty->GetFBProperty()
+		: ShaderPropertyScheme::FindFBProperty(component, *shaderProperty);
+
+	if (!fbProperty)
+		return 0;
+
+	const FBPropertyType fbType = fbProperty->GetPropertyType();
+	if (fbType != FBPropertyType::kFBPT_enum && fbType != FBPropertyType::kFBPT_int)
+		return 0;
+
+	int variation = 0;
+	fbProperty->GetData(&variation, sizeof(int), effectContext ? effectContext->GetEvaluateInfo() : nullptr);
+	return variation;
+}
+
+GLSLShaderProgram* PostEffectBufferShader::GetVariationShaderPtr(int variationIndex) const
+{
+	if (variationIndex >= 0 && variationIndex < static_cast<int>(mVariations.size()))
+		return mVariations[variationIndex].get();
+	return nullptr;
 }
 
 PostEffectBufferShader::~PostEffectBufferShader()
@@ -113,10 +168,8 @@ bool PostEffectBufferShader::HasPendingSchemes()
 
 void PostEffectBufferShader::PublishPendingScheme()
 {
-	if (!mPendingPropertyScheme)
+	if (mPendingPropertySchemes.empty())
 		return;
-
-	ShaderPropertyScheme* newScheme = mPendingPropertyScheme.get();
 
 	// the owner lives as long as the shader, the post process data could be destroyed after the scheme was built
 	FBComponent* component = mPendingSchemeComponent;
@@ -136,17 +189,28 @@ void PostEffectBufferShader::PublishPendingScheme()
 		}
 	}
 
-	// user object could make new FBProperties according to the new scheme
-	OnPropertySchemeUpdated(newScheme, mEvalPropertyScheme.get());
-	newScheme->AssociateFBProperties(component);
-	OnPropertySchemeAssociated(newScheme);
-
 	const uint32_t generation = isAssociationValid ? SceneGeneration::Current() : SceneGeneration::NotAssociated;
-	newScheme->SetAssociatedGeneration(generation);
 
-	mEvalPropertyScheme = std::move(mPendingPropertyScheme);
+	SchemeList newEvalSchemes;
+	newEvalSchemes.reserve(mPendingPropertySchemes.size());
+
+	for (size_t i = 0; i < mPendingPropertySchemes.size(); ++i)
+	{
+		ShaderPropertyScheme* newScheme = mPendingPropertySchemes[i].get();
+		const ShaderPropertyScheme* oldScheme = (i < mEvalPropertySchemes.size()) ? mEvalPropertySchemes[i].get() : nullptr;
+
+		// user object could make new FBProperties according to the new scheme
+		OnPropertySchemeUpdated(newScheme, oldScheme);
+		newScheme->AssociateFBProperties(component);
+		OnPropertySchemeAssociated(newScheme);
+
+		newScheme->SetAssociatedGeneration(generation);
+		newEvalSchemes.push_back(std::move(mPendingPropertySchemes[i]));
+	}
+
+	mEvalPropertySchemes = std::move(newEvalSchemes);
 	mEvalSchemeGeneration.store(generation, std::memory_order_release);
-	mPendingPropertyScheme.reset();
+	mPendingPropertySchemes.clear();
 	mPendingSchemeComponent = nullptr;
 	mPendingSchemeGeneration = SceneGeneration::NotAssociated;
 }
@@ -169,6 +233,18 @@ void PostEffectBufferShader::MakeCommonProperties(ShaderPropertyScheme* scheme)
 			.GetProxy();
 	}
 	
+	// a variation selector, the value is read before collecting other values (see EffectShaderPropertyProcessor::CollectUIValues),
+	//  so it's never uploaded as a uniform
+	if (const char* variationPropName = GetVariationPropertyName())
+	{
+		VariationProperty = scheme->AddProperty(ShaderProperty(variationPropName, "", nullptr))
+			.SetFlag(PropertyFlag::SYSTEM, true)
+			.SetFlag(PropertyFlag::SKIP, true)
+			.SetType(EPropertyType::INT)
+			.SetRequired(false)
+			.GetProxy();
+	}
+
 	scheme->AddProperty(ShaderProperty(PostPersistentData::UPPER_CLIP, "upperClip", nullptr))
 		.SetFlag(PropertyFlag::SYSTEM, true)
 		.SetType(EPropertyType::FLOAT)
@@ -193,20 +269,33 @@ const char* PostEffectBufferShader::GetName() const
 
 void PostEffectBufferShader::SetCurrentVariation(const int index)
 {
-	if (index < 0 || index >= static_cast<int>(mVariations.size()))
-	{
-		LOGE("PostEffectBufferShader::SetCurrentShader: index %d is out of range\n", index);
-		return;
-	}
-	if (mCurrentVariation != index)
-	{
-		bIsNeedToUpdatePropertyScheme = true;
-	}
-	mCurrentVariation = index;
+	// NOTE: every variation has own property scheme, a switch doesn't need a scheme rebuild
+	//  a variation that has failed to load has no program, the first variation is used instead
+	const GLSLShaderProgram* shader = GetVariationShaderPtr(index);
+	mCurrentVariation = (shader && shader->IsValid()) ? index : 0;
 }
 void PostEffectBufferShader::FreeShaders()
 {
 	mVariations.clear();
+}
+
+void PostEffectBufferShader::SetNumberOfVariationSlots(const int count)
+{
+	mVariations.resize(static_cast<size_t>(std::max(1, count)));
+	bIsNeedToUpdatePropertyScheme = true;
+}
+
+void PostEffectBufferShader::ResetVariation(const int variationIndex)
+{
+	if (variationIndex < 0)
+		return;
+
+	if (variationIndex >= static_cast<int>(mVariations.size()))
+	{
+		mVariations.resize(static_cast<size_t>(variationIndex) + 1);
+	}
+	mVariations[variationIndex].reset();
+	bIsNeedToUpdatePropertyScheme = true;
 }
 
 
@@ -237,18 +326,12 @@ bool PostEffectBufferShader::Load(const int variationIndex, const std::filesyste
 		return false;
 	}
 
-	if (isIndexExisting)
+	// NOTE: a slot index is the variation index, skipped slots (failed variations) stay empty
+	if (!isIndexExisting)
 	{
-		mVariations[variationIndex].swap(shader);
-		// samplers and locations
-		//InitializeUniforms(shaderIndex);
+		mVariations.resize(static_cast<size_t>(variationIndex) + 1);
 	}
-	else
-	{
-		mVariations.push_back(std::move(shader));
-		// samplers and locations
-		//InitializeUniforms(static_cast<int>(mShaders.size())-1);
-	}
+	mVariations[variationIndex].swap(shader);
 
 	bIsNeedToUpdatePropertyScheme = true;
 	SetActive(true);
@@ -357,9 +440,26 @@ bool PostEffectBufferShader::Load()
 
 bool EffectShaderPropertyProcessor::CollectUIValues(FBComponent* component, PostEffectContextProxy* effectContext, const PostEffectBufferShader* effectShader, int maskIndex)
 {
-	const ShaderPropertyScheme* propertyScheme = effectShader->GetEvalPropertySchemePtr();
+	if (!component || !effectShader || !effectContext)
+		return false;
 
-	if (!component || !propertyScheme || propertyScheme->IsEmpty() || !effectContext)
+	// the variation is selected here and it's passed to the render thread together with the values,
+	//  values keep uniform locations of the variation program (see PostEffectBufferShader::Render)
+	int variation = effectShader->ReadVariationProperty(component, effectContext);
+	if (variation < 0 || variation >= effectShader->GetNumberOfEvalPropertySchemes())
+	{
+		variation = 0;
+	}
+	// a variation that has failed to load has an empty scheme, the first variation is rendered instead
+	if (variation > 0 && effectShader->GetEvalPropertySchemePtr(variation)->IsEmpty())
+	{
+		variation = 0;
+	}
+	effectShader->mEvalVariation.store(variation, std::memory_order_release);
+
+	const ShaderPropertyScheme* propertyScheme = effectShader->GetEvalPropertySchemePtr(variation);
+
+	if (!propertyScheme || propertyScheme->IsEmpty())
 		return false;
 
 	ShaderPropertyStorage::EffectMap* effectMap = effectContext->GetEffectPropertyMap();
@@ -370,8 +470,9 @@ bool EffectShaderPropertyProcessor::CollectUIValues(FBComponent* component, Post
 	ShaderPropertyStorage::PropertyValueMap& writeMap = (*effectMap)[nameHash];
 	
 	writeMap.clear();
-	writeMap.reserve(propertyScheme->GetNumberOfProperties());
-	
+	writeMap.reserve(propertyScheme->GetNumberOfProperties() + 1);
+	ShaderPropertyStorage::WriteVariation(writeMap, variation);
+
 	// a scene model connected to an object slot is read once, a slot and its companion uniforms share it
 	ObjectSlotCache objectSlots;
 
@@ -387,8 +488,8 @@ bool EffectShaderPropertyProcessor::CollectUIValues(FBComponent* component, Post
 
 		if (shaderProperty.HasFlag(PropertyFlag::IsObjectCompanion))
 		{
-			const ObjectSlotData slotData = objectSlots.Get(propertyScheme, shaderProperty.GetObjectSlotNameHash(), effectContext, lookupComponent);
-			WriteObjectSlotValue(value, slotData, shaderProperty.GetObjectSlotField());
+			const ObjectSlotList slotList = objectSlots.Get(propertyScheme, shaderProperty.GetObjectSlotNameHash(), effectContext, lookupComponent);
+			WriteObjectSlotListValue(value, slotList, shaderProperty.GetObjectSlotField());
 			writeMap.emplace_back(std::move(value));
 			continue;
 		}
@@ -405,8 +506,8 @@ bool EffectShaderPropertyProcessor::CollectUIValues(FBComponent* component, Post
 				if (fbType == FBPropertyType::kFBPT_object && shaderProperty.HasFlag(PropertyFlag::IsObjectSlot))
 				{
 					// a scene model, the uniform gets its world position
-					const ObjectSlotData slotData = objectSlots.Get(propertyScheme, shaderProperty.GetNameHash(), effectContext, lookupComponent);
-					WriteObjectSlotValue(value, slotData, ObjectSlotField::Position);
+					const ObjectSlotList slotList = objectSlots.Get(propertyScheme, shaderProperty.GetNameHash(), effectContext, lookupComponent);
+					WriteObjectSlotListValue(value, slotList, ObjectSlotField::Position);
 				}
 				else if (fbType == FBPropertyType::kFBPT_object)
 				{
@@ -448,6 +549,12 @@ bool EffectShaderPropertyProcessor::CollectUIValues(FBComponent* component, Post
 		writeMap.emplace_back(std::move(value));
 	}
 	*/
+
+	// a list object slot makes one pass per connected object, the render thread reads the number with the values
+	if (objectSlots.GetListObjectCount() >= 0)
+	{
+		ShaderPropertyStorage::WritePassCount(writeMap, objectSlots.GetListObjectCount());
+	}
 
 	return effectShader->OnCollectUI(effectContext, maskIndex);
 }
@@ -714,6 +821,12 @@ void PostEffectBufferShader::PreRender(PostEffectRenderContext& renderContext, P
 // dstBuffer - main effects chain target and it's current target colorAttachment
 void PostEffectBufferShader::Render(PostEffectRenderContext& renderContext, PostEffectContextProxy* effectContext)
 {
+	// the program has to match the variation the property values were collected for (see EffectShaderPropertyProcessor)
+	if (effectContext)
+	{
+		SetCurrentVariation(ShaderPropertyStorage::ReadVariation(effectContext->GetEffectPropertyValueMap(GetNameHash())));
+	}
+
 	if (!GetShaderPtr() || !GetShaderPtr()->IsValid())
 		return;
 
@@ -734,19 +847,38 @@ void PostEffectBufferShader::Render(PostEffectRenderContext& renderContext, Post
 
 	if (bIsNeedToUpdatePropertyScheme)
 	{
-		// change shader, change context, reload shader, we have to re-initialize property scheme with a new one
-		std::shared_ptr<ShaderPropertyScheme> newPropertyScheme = std::make_shared<ShaderPropertyScheme>();
-		MakeCommonProperties(newPropertyScheme.get());
-		OnPopulateProperties(newPropertyScheme.get());
-		InitializeUniforms(newPropertyScheme.get(), GetCurrentVariation());
+		// change context, reload shader, we have to re-initialize property schemes of all variations with new ones
+		const int variationCount = std::max(1, static_cast<int>(mVariations.size()));
 
-		// the new scheme is used for rendering right away, FBProperties are made and associated
+		SchemeList newRenderSchemes;
+		std::vector<std::shared_ptr<ShaderPropertyScheme>> newPendingSchemes;
+		newRenderSchemes.reserve(variationCount);
+		newPendingSchemes.reserve(variationCount);
+
+		for (int i = 0; i < variationCount; ++i)
+		{
+			std::shared_ptr<ShaderPropertyScheme> newPropertyScheme = std::make_shared<ShaderPropertyScheme>();
+
+			// a variation that has failed to load gets an empty scheme, the evaluation falls back to the first variation then
+			const GLSLShaderProgram* variationShader = GetVariationShaderPtr(i);
+			if (variationShader && variationShader->IsValid())
+			{
+				MakeCommonProperties(newPropertyScheme.get());
+				OnPopulateProperties(newPropertyScheme.get());
+				InitializeUniforms(newPropertyScheme.get(), i);
+			}
+
+			newRenderSchemes.push_back(newPropertyScheme);
+			newPendingSchemes.push_back(std::move(newPropertyScheme));
+		}
+
+		// new schemes are used for rendering right away, FBProperties are made and associated
 		//  when both pipelines are stopped (see PublishPendingSchemes)
 		mPendingSchemeComponent = GetOwner() ? GetOwner() : effectContext->GetPostProcessData();
 		mPendingSchemeGeneration = sceneGeneration;
 		mRebuiltSchemeGeneration = sceneGeneration;
-		mRenderPropertyScheme = newPropertyScheme;
-		mPendingPropertyScheme = std::move(newPropertyScheme);
+		mRenderPropertySchemes = std::move(newRenderSchemes);
+		mPendingPropertySchemes = std::move(newPendingSchemes);
 		QueueSchemePublish();
 
 		bIsNeedToUpdatePropertyScheme = false;
@@ -769,6 +901,7 @@ void PostEffectBufferShader::Render(PostEffectRenderContext& renderContext, Post
 	{
 		constexpr int passIndex{ 0 };
 		OnRenderPassBegin(passIndex, renderContextPass, effectContext); // override uniforms could be updated here
+		BindPassUniforms(passIndex);
 
 		constexpr bool skipTextureUniforms = false;
 		AutoUploadUniforms(renderContextPass, effectContext, skipTextureUniforms);
@@ -803,6 +936,7 @@ void PostEffectBufferShader::Render(PostEffectRenderContext& renderContext, Post
 
 			// here the derived class could update some property values for the given pass
 			OnRenderPassBegin(passIndex, renderContextPass, effectContext);
+			BindPassUniforms(passIndex);
 
 			const bool skipTextureUniforms = (passIndex > 0); // only for the first pass we use the original input texture
 			AutoUploadUniforms(renderContextPass, effectContext, skipTextureUniforms);
@@ -823,6 +957,7 @@ void PostEffectBufferShader::Render(PostEffectRenderContext& renderContext, Post
 		renderContextPass.srcTextureId = srcTextureId;
 
 		OnRenderPassBegin(finalPassIndex, renderContextPass, effectContext);
+		BindPassUniforms(finalPassIndex);
 		AutoUploadUniforms(renderContextPass, effectContext, false);
 		TryUseGlobalMasking(effectContext);
 		OnUniformsUploaded(finalPassIndex);
@@ -855,49 +990,56 @@ void PostEffectBufferShader::SetDownscaleMode(const bool value)
 
 int PostEffectBufferShader::GetNumberOfProperties() const
 {
-	return static_cast<int>(mRenderPropertyScheme->GetNumberOfProperties());
+	return static_cast<int>(GetPropertySchemePtr()->GetNumberOfProperties());
 }
 
 const ShaderProperty& PostEffectBufferShader::GetProperty(int index) const
 {
-	return mRenderPropertyScheme->GetProperties()[index];
+	return GetPropertySchemePtr()->GetProperties()[index];
 }
 
 const ShaderProperty* PostEffectBufferShader::FindProperty(const std::string_view name) const
 {
-	return mRenderPropertyScheme->FindProperty(name);
+	return GetPropertySchemePtr()->FindProperty(name);
 }
 
 const ShaderProperty* PostEffectBufferShader::FindPropertyByUniformName(const std::string_view name) const
 {
-	return mRenderPropertyScheme->FindPropertyByUniform(name);
+	return GetPropertySchemePtr()->FindPropertyByUniform(name);
 }
 
-bool PostEffectBufferShader::InitializeUniforms(ShaderPropertyScheme* scheme, int varianceIndex)
+bool PostEffectBufferShader::InitializeUniforms(ShaderPropertyScheme* scheme, int variationIndex)
 {
-	if (!GetShaderPtr())
+	GLSLShaderProgram* shader = GetVariationShaderPtr(variationIndex);
+	if (!shader || !shader->IsValid())
 		return false;
 
-	scheme->ReflectUniforms(GetShaderPtr()->GetProgramObj(), DoPopulatePropertiesFromUniforms());
-	UploadDefaultValues(scheme);
+	scheme->ReflectUniforms(shader->GetProgramObj(), DoPopulatePropertiesFromUniforms());
+	UploadDefaultValues(scheme, variationIndex);
 
 	return true;
 }
 
-void PostEffectBufferShader::UploadDefaultValues(ShaderPropertyScheme* scheme)
+void PostEffectBufferShader::UploadDefaultValues(ShaderPropertyScheme* scheme, int variationIndex)
 {
-	if (!Bind())
+	GLSLShaderProgram* shader = GetVariationShaderPtr(variationIndex);
+
+	// NOTE: values are uploaded with glUniform*, so the variation program is bound directly,
+	//  Bind() binds the current variation and could bind extra resources of a derived effect
+	if (!shader || !shader->Bind())
 		return;
 
+	const GLuint programId = shader->GetProgramObj();
 	for (const auto& shaderProperty : scheme->GetProperties())
 	{
 		if (shaderProperty.IsGeneratedByUniform())
 			continue;
 
 		constexpr bool skipTextureProperties = false;
-		const GLuint programId = GetShaderPtr()->GetProgramObj();
 		PostEffectRenderContext::UploadUniformValue(programId, shaderProperty.GetDefaultValue(), skipTextureProperties);
 	}
+
+	shader->UnBind();
 }
 
 void PostEffectBufferShader::AutoUploadUniforms(const PostEffectRenderContext& renderContext, 
@@ -971,6 +1113,14 @@ void PostEffectBufferShader::BindSystemUniforms(const PostEffectRenderContext& r
 	{
 		glProgramUniform1f(programId, loc, static_cast<float>(effectContext->GetSystemTime()));
 	}
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::iLOCAL_TIME); loc >= 0)
+	{
+		glProgramUniform1f(programId, loc, static_cast<float>(effectContext->GetLocalTime()));
+	}
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::iPASS_COUNT); loc >= 0)
+	{
+		glProgramUniform1i(programId, loc, GetNumberOfPasses());
+	}
 	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::iDATE); loc >= 0)
 	{
 		glProgramUniform4fv(programId, loc, 1, effectContext->GetIDate());
@@ -1036,6 +1186,17 @@ void PostEffectBufferShader::BindSystemUniforms(const PostEffectRenderContext& r
 	}
 }
 
+void PostEffectBufferShader::BindPassUniforms(int passIndex) const
+{
+	if (!GetShaderPtr())
+		return;
+
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::iPASS); loc >= 0)
+	{
+		glProgramUniform1i(GetShaderPtr()->GetProgramObj(), loc, passIndex);
+	}
+}
+
 void PostEffectBufferShader::TryUseGlobalMasking(const PostEffectContextProxy* effectContext) const
 {
 	if (!GetShaderPtr() || !effectContext)
@@ -1056,18 +1217,18 @@ void PostEffectBufferShader::TryUseGlobalMasking(const PostEffectContextProxy* e
 
 bool PostEffectBufferShader::IsDepthSamplerUsed() const
 {
-	return mEvalPropertyScheme->GetSystemUniformLoc(ShaderSystemUniform::INPUT_DEPTH_SAMPLER_2D) >= 0;
+	return GetEvalPropertySchemePtr()->GetSystemUniformLoc(ShaderSystemUniform::INPUT_DEPTH_SAMPLER_2D) >= 0;
 }
 bool PostEffectBufferShader::IsLinearDepthSamplerUsed() const
 {
-	return mEvalPropertyScheme->GetSystemUniformLoc(ShaderSystemUniform::LINEAR_DEPTH_SAMPLER_2D) >= 0;
+	return GetEvalPropertySchemePtr()->GetSystemUniformLoc(ShaderSystemUniform::LINEAR_DEPTH_SAMPLER_2D) >= 0;
 }
 
 bool PostEffectBufferShader::IsMaskSamplerUsed() const
 {
-	return mEvalPropertyScheme->GetSystemUniformLoc(ShaderSystemUniform::INPUT_MASK_SAMPLER_2D) >= 0;
+	return GetEvalPropertySchemePtr()->GetSystemUniformLoc(ShaderSystemUniform::INPUT_MASK_SAMPLER_2D) >= 0;
 }
 bool PostEffectBufferShader::IsWorldNormalSamplerUsed() const
 {
-	return mEvalPropertyScheme->GetSystemUniformLoc(ShaderSystemUniform::WORLD_NORMAL_SAMPLER_2D) >= 0;
+	return GetEvalPropertySchemePtr()->GetSystemUniformLoc(ShaderSystemUniform::WORLD_NORMAL_SAMPLER_2D) >= 0;
 }

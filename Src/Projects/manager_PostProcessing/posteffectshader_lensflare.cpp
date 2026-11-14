@@ -108,29 +108,15 @@ void EffectShaderLensFlare::OnRenderBegin(PostEffectRenderContext& renderContext
 	if (!data)
 		return;
 
-	const int lastShaderIndex = GetCurrentVariation();
-	const int newShaderIndex = data->FlareType.AsInt();
-	SetCurrentVariation(newShaderIndex);
+	// NOTE: the variation is selected during evaluation (the Flare Type property) and is already set by the base Render
+	const int currentShader = GetCurrentVariation();
+	subShaders[currentShader].CollectUIValues(currentShader, effectContext, GetNumberOfPasses(), 0);
+}
 
-	if (newShaderIndex < 0 || newShaderIndex >= NUMBER_OF_SHADERS)
-	{
-		SetCurrentVariation(0);
-		const EFlareType newFlareType{ EFlareType::flare1 };
-		data->FlareType.SetData((void*)&newFlareType);
-	}
-
-	if (lastShaderIndex != newShaderIndex)
-	{
-		//if (ShaderProperty* flareSeedProperty = GetPropertySchemePtr()->GetProperty(mFlareSeed))
-		{
-			// flare seed property is used in bubble and anamorphic flare shaders
-			//flareSeedProperty->SetRequired(newShaderIndex != EFlareType::flare1);
-		}
-		
-		bIsNeedToUpdatePropertyScheme = true;
-	}
-
-	subShaders[mCurrentVariation].CollectUIValues(mCurrentVariation, effectContext, GetNumberOfPasses(), 0);
+const char* EffectShaderLensFlare::GetVariationPropertyName() const noexcept
+{
+	// NOTE: the enum order follows the variation order of GetFragmentFname, an out of range value falls back to the first flare
+	return PostPersistentData::FLARE_TYPE;
 }
 
 bool EffectShaderLensFlare::OnRenderPassBegin(int passIndex, PostEffectRenderContext& renderContext, PostEffectContextProxy* effectContext)

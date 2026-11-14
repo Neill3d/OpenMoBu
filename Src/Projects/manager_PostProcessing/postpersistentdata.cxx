@@ -1195,6 +1195,24 @@ void PostPersistentData::RequestShadersReload(bool isExternal, bool doPropagateT
 	{
 		mReloadShaders = true;
 	}
+
+	// the Reload Shaders action reloads connected user effects too, so a changed user shader
+	//  (or its variation files) is picked up without reloading every effect object one by one
+	if (doPropagateToUserEffects)
+	{
+		for (int i = 0; i < UserEffects.GetCount(); ++i)
+		{
+			FBComponent* component = UserEffects.GetAt(i);
+			// NOTE: FBCast doesn't validate the type, the list has no class filter and any object could be connected
+			if (!FBIS(component, EffectShaderUserObject))
+				continue;
+
+			// NOTE: the effect requests an external reload of its post processing data (this one included),
+			//  its input effects are reloaded together with it (see EffectShaderUserObject::DoReloadShaders)
+			static_cast<EffectShaderUserObject*>(component)->RequestShadersReload();
+		}
+		mReloadExternal = true;
+	}
 }
 
 void PostPersistentData::DoDebugFarDist()

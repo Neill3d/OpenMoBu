@@ -173,3 +173,69 @@ TEST(UniformNamingTest, CompanionSlotNameUsesTheLastObjectInfix)
     EXPECT_TRUE(info.isObjectCompanion);
     EXPECT_EQ(info.slotPropertyName, "big_object_lamp");
 }
+
+// ---------------------------------------------------------------------------
+// List object slot, vec3 <name>_objects, one object per pass
+// ---------------------------------------------------------------------------
+TEST(UniformNamingTest, ObjectListSlot)
+{
+    {
+        const UniformNameInfo info = ParseUniformName("light_objects", UniformBaseType::Vec3);
+        EXPECT_EQ(info.propertyName, "light");
+        EXPECT_TRUE(info.isObjectSlot);
+        EXPECT_TRUE(info.isObjectList);
+        EXPECT_FALSE(info.isObjectCompanion);
+    }
+    {
+        // a single slot is not a list
+        const UniformNameInfo info = ParseUniformName("light_object", UniformBaseType::Vec3);
+        EXPECT_TRUE(info.isObjectSlot);
+        EXPECT_FALSE(info.isObjectList);
+    }
+    {
+        // only vec3 is a list slot
+        const UniformNameInfo info = ParseUniformName("light_objects", UniformBaseType::Float);
+        EXPECT_FALSE(info.isObjectSlot);
+        EXPECT_FALSE(info.isObjectList);
+        EXPECT_EQ(info.propertyName, "light_objects");
+    }
+}
+
+TEST(UniformNamingTest, ObjectListSlotCompanions)
+{
+    struct Case
+    {
+        const char* uniformName;
+        UniformBaseType type;
+        ObjectSlotField field;
+    };
+
+    const Case cases[] = {
+        { "light_objects_color", UniformBaseType::Vec3, ObjectSlotField::Color },
+        { "light_objects_intensity", UniformBaseType::Float, ObjectSlotField::Intensity },
+        { "light_objects_screen", UniformBaseType::Vec3, ObjectSlotField::Screen },
+        { "light_objects_connected", UniformBaseType::Float, ObjectSlotField::Connected },
+        { "light_objects_connected", UniformBaseType::Bool, ObjectSlotField::Connected }
+    };
+
+    for (const Case& c : cases)
+    {
+        const UniformNameInfo info = ParseUniformName(c.uniformName, c.type);
+        EXPECT_TRUE(info.isObjectCompanion) << c.uniformName;
+        EXPECT_TRUE(info.isObjectList) << c.uniformName;
+        EXPECT_EQ(info.companionField, c.field) << c.uniformName;
+        EXPECT_EQ(info.slotPropertyName, "light") << c.uniformName;
+        EXPECT_FALSE(info.isObjectSlot) << c.uniformName;
+        EXPECT_FALSE(info.isColor) << c.uniformName;
+    }
+
+    // a single slot companion is not a list companion
+    const UniformNameInfo single = ParseUniformName("light_object_color", UniformBaseType::Vec3);
+    EXPECT_TRUE(single.isObjectCompanion);
+    EXPECT_FALSE(single.isObjectList);
+
+    // a wrong type of a list companion
+    const UniformNameInfo invalid = ParseUniformName("light_objects_intensity", UniformBaseType::Vec3);
+    EXPECT_TRUE(invalid.isInvalidCompanion);
+    EXPECT_FALSE(invalid.isObjectCompanion);
+}

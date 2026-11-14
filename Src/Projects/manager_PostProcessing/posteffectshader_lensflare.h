@@ -54,8 +54,8 @@ private:
 	static uint32_t SHADER_NAME_HASH;
 	static constexpr const char* SHADER_VERTEX = "/GLSL/simple130.glslv";
 	static constexpr const char* SHADER_FRAGMENT = "/GLSL/lensFlare.fsh";
-	static constexpr const char* SHADER_BUBBLE_FRAGMENT = "/GLSL/lensFlareBubble.fsh";
-	static constexpr const char* SHADER_ANAMORPHIC_FRAGMENT = "/GLSL/lensFlareAnamorphic.fsh";
+	static constexpr const char* SHADER_BUBBLE_FRAGMENT = "/GLSL/lensFlare_bubble.fsh";
+	static constexpr const char* SHADER_ANAMORPHIC_FRAGMENT = "/GLSL/lensFlare_anamorphic.fsh";
 
 protected:
 
@@ -68,6 +68,9 @@ protected:
 	virtual void OnPopulateProperties(ShaderPropertyScheme* scheme) override;
 
 	virtual bool OnCollectUI(PostEffectContextProxy* effectContext, int maskIndex) const override;
+
+	// a flare type defines which shader variation to use
+	[[nodiscard]] const char* GetVariationPropertyName() const noexcept override;
 
 private:
 
