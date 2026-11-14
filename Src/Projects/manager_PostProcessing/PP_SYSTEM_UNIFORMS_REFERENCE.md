@@ -116,7 +116,41 @@ These describe the **render target** of the effect. That is smaller than the vie
 | Name | Type | Value |
 |---|---|---|
 | `iTime` | `float` | System time in seconds. In the effects chain it counts from the moment the post-processing context started; in the Texture User Effect it is MotionBuilder's system time. **Not** the timeline time: it keeps running when playback is stopped. |
+| `iLocalTime` | `float` | Playback (timeline) time in seconds. It stops when playback stops, follows scrubbing, and in a file render it is the time of the rendered frame. Use it for animation that must be repeatable. |
 | `iDate` | `vec4` | Local date and time: `(year, month 1..12, day 1..31, seconds since midnight)`. |
+
+---
+
+## Passes (`int`)
+
+| Name | Type | Value |
+|---|---|---|
+| `iPass` | `int` | Index of the current pass, `0 .. iPassCount - 1`. |
+| `iPassCount` | `int` | Number of passes of the effect. |
+
+The user effect runs its shader **Number Of Passes** times (1..64) per frame:
+- **Chained passes.** Each pass draws on top of the previous one. `inputSampler` is the effect input in pass 0, and the result of the previous pass in later passes. Only the last pass writes into the effect output.
+- **Two ways to set the count:**
+  - **Without a list slot,** you set **Number Of Passes** yourself, and the shader uses `iPass` to do something different in each pass.
+  - **With a list slot** (see [List slots](#list-slots-one-pass-per-object)), there is one pass per connected object. **Number Of Passes** then shows that count and is read-only. When the list slot goes away, your own value comes back.
+
+Example (a blur that grows wider with every pass):
+
+```glsl
+uniform sampler2D inputSampler;
+uniform vec2 texelSize;
+uniform int  iPass;
+
+void main(void)
+{
+    vec2 offset = texelSize * float(iPass + 1);
+    vec4 sum = texture(inputSampler, texCoord + vec2( offset.x, 0.0))
+             + texture(inputSampler, texCoord + vec2(-offset.x, 0.0))
+             + texture(inputSampler, texCoord + vec2(0.0,  offset.y))
+             + texture(inputSampler, texCoord + vec2(0.0, -offset.y));
+    FragColor = sum * 0.25;
+}
+```
 
 ---
 
@@ -203,6 +237,7 @@ Any other active uniform becomes a property of the user effect object.
   Any `bool` uniform is a checkbox, with or without `_flag`.
 - **`sampler2D`** is an object property: connect a texture, or another user effect to use its result.
 - **`vec3 <name>_object`** is an object slot: connect a scene object (see [Object slots](#object-slots)).
+- **`vec3 <name>_objects`** is a list slot: connect several scene objects, one pass per object (see [List slots](#list-slots-one-pass-per-object)).
 - **A uniform that disappears** (removed, or stripped by the compiler because it's unused) keeps its property, together with its value and animation. Status shows the number of unused properties, and **Remove Unused Properties** deletes them.
 - **Names are reserved:** a uniform can't have the name of one of the effect object's own properties (for example `Active` or `Resolution`). Such a uniform is skipped with a warning.
 
@@ -235,7 +270,7 @@ uniform float sun_object_connected;  // 1 when an object is connected, 0 otherwi
 - **Every frame:** the values are evaluated for the current frame, so an animated object is followed without delay, including in a file render.
 - **Wrong type:** a companion declared with the wrong type (for example `vec4 <name>_object_color`) is skipped with a warning in Status.
 - **Unknown fields:** an unknown field after `_object_` (for example `float my_object_scale`) is an ordinary property.
-- **Several objects:** use one slot per object (`sun_object`, `moon_object`, …); arrays aren't supported.
+- **Several objects:** use one slot per object (`sun_object`, `moon_object`, …), or a [list slot](#list-slots-one-pass-per-object) that handles one object per pass. Arrays aren't supported.
 - **Texture User Effect:** there is no camera, so `<name>_object_screen` is always 0. The other values work.
 - **Removed uniforms:** like other properties, a slot whose uniforms are removed keeps its connection and counts as unused, until you press **Remove Unused Properties**.
 
@@ -258,3 +293,62 @@ void main(void)
     FragColor = vec4(color.rgb + sun_object_color * sun_object_intensity * glow * visible, color.a);
 }
 ```
+
+### List slots (one pass per object)
+
+A list slot takes any number of objects and runs the shader once per object, such as a flare for every light.
+
+```glsl
+uniform vec3  light_objects;            // creates the "light" list slot
+uniform vec3  light_objects_color;      // the same companions as a single slot, named <name>_objects_<field>
+uniform float light_objects_intensity;
+uniform vec3  light_objects_screen;
+uniform float light_objects_connected;
+```
+
+- **The slot.** `uniform vec3 <name>_objects;` creates the property **<name>**, which accepts several models.
+- **Companion uniforms** are named `<name>_objects_<field>` and have the same fields and types as a single slot (`_color`, `_intensity`, `_screen`, `_connected`). The slot is created even when the shader uses only companions.
+- **One pass per object.** In pass `iPass`, the slot and its companions get the values of object number `iPass` in the list. The number of passes is the number of connected objects (at most 64), and **Number Of Passes** shows that count (see [Passes](#passes-int)).
+- **Nothing connected:** there is still one pass. It gets the values of an empty slot (`connected` is 0, colour white, intensity 1), so multiply by `<name>_objects_connected` to draw nothing.
+- **Draw on top of the input.** Each pass gets the result of the previous one in `inputSampler`, so add the object's contribution to it rather than replace it.
+- **Several list slots** share the passes: in pass `iPass` each of them gives its object number `iPass`, and the longest list sets the number of passes. A shorter list gives empty-slot values in the extra passes.
+- **Single or list, not both.** Declare a name either as `<name>_object…` or as `<name>_objects…`. A shader that mixes the two forms for the same name gets a warning in Status.
+- **No passes of your own:** a list slot takes over **Number Of Passes**.
+
+Example (a glow at every connected light):
+
+```glsl
+uniform sampler2D inputSampler;
+uniform vec2  gResolution;
+uniform vec3  light_objects_screen;
+uniform vec3  light_objects_color;
+uniform float light_objects_intensity;
+uniform float light_objects_connected;
+
+void main(void)
+{
+    vec4 color = texture(inputSampler, texCoord); // includes the glows of the previous lights
+    vec2 delta = (texCoord - light_objects_screen.xy) * vec2(gResolution.x / gResolution.y, 1.0);
+    float glow = 1.0 - smoothstep(0.0, 0.2, length(delta));
+    float visible = light_objects_connected * step(0.0, light_objects_screen.z);
+    FragColor = vec4(color.rgb + light_objects_color * light_objects_intensity * glow * visible, color.a);
+}
+```
+
+The `MB_Scenes/GLSL/lensflare*.glslf` samples port the built-in Lens Flare, with a list slot for its lights.
+
+---
+
+## Shader variations
+
+A user effect can switch between several versions of its fragment shader, like the **Flare Type** of the built-in Lens Flare.
+
+- **Files.** A variation is a file next to the fragment shader, named `<shader>_<name>.<ext>`. For example, `tone.glslf` has the variations `tone_sepia.glslf` and `tone_posterize.glslf`. The extension must be the same, and the vertex shader is shared.
+- **Turn it on.** Check **Use Variations** on the effect, then press **Reload Shader**. The files are looked up on every reload.
+- **Select.** The **Variation** property lists the base shader first, then the variations. It isn't animatable: a variation is chosen for the whole scene, not per frame.
+- **Saved order.** **Variation Names** stores the order of the variations in the scene. A new file is added at the end, so adding a file doesn't change the variation that is selected.
+- **Missing or broken files.** A variation that is missing or fails to compile is shown as `<name> (failed)` and in Status. Selecting it renders the base shader instead.
+- **Own uniforms.** Every variation has its own uniforms, and so its own properties. Properties that only other variations use are hidden while they aren't selected. They keep their values and connections, and they don't count as unused.
+- **Same name, same type.** When two variations declare a uniform with the same name, use the same type in both. Otherwise only the first one gets a property, and Status shows a warning.
+- **Remove Unused Properties** is refused while a variation fails, since its properties can't be checked.
+- **System uniforms**, object slots, list slots and passes work the same way in every variation.
