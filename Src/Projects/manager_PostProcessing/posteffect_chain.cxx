@@ -15,9 +15,12 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 #include "fxmaskingshader.h"
 #include "posteffect_buffers.h"
 #include "posteffect_contextmobu.h"
+#include "posteffect_shader_userobject.h"
 
 #include "mobu_logging.h"
 #include "hashUtils.h"
+
+#include <algorithm>
 
 // define new task cycle index
 FBProfiler_CreateTaskCycle(PostEffectChain, 0.5f, 0.1f, 0.1f);
@@ -99,22 +102,6 @@ bool PostEffectChain::BeginFrame(PostEffectBuffers *buffers)
 	*/
 }
 
-bool PostEffectChain::HasAnyMaskUsedByEffect() const
-{
-	if (!mSettings.Ok())
-		return false;
-
-	return mSettings->HasAnyActiveMasking();
-}
-
-bool PostEffectChain::IsMaskUsedByEffect(const EMaskingChannel maskId) const
-{
-	if (!mSettings.Ok())
-		return false;
-
-	return mSettings->IsMaskActive(maskId);
-}
-
 bool PostEffectChain::HasAnyObjectMasked() const
 {
 	FBScene* scene = FBSystem::TheOne().Scene;
@@ -163,7 +150,8 @@ bool PostEffectChain::IsAnyObjectMaskedByMaskId(const EMaskingChannel maskId) co
 	return false;
 }
 
-void PostEffectChain::RenderSceneMaskToTexture(GLSLShaderProgram* shader, const int maskIndex, PostPersistentData::SMaskProperties& maskProps, PostEffectBuffers* buffers)
+void PostEffectChain::RenderSceneMaskToTexture(GLSLShaderProgram* shader, const int maskIndex, PostPersistentData::SMaskProperties& maskProps,
+	PostEffectBuffers* buffers, const RenderData& data, const GLuint sceneDepthId)
 {
 	if (!shader || !buffers)
 		return;
@@ -181,8 +169,9 @@ void PostEffectChain::RenderSceneMaskToTexture(GLSLShaderProgram* shader, const 
 
 	const bool invert = maskProps.InvertMask;
 
+	// .r - coverage, .g - a value per model (see ComputeMaskModelValue)
 	const float clearValue = invert ? 1.0f : 0.0f;
-	glClearColor(clearValue, clearValue, clearValue, 1.0f);
+	glClearColor(clearValue, 0.0f, 0.0f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT);
 
 	static const nv::vec4 white(1.0f, 1.0f, 1.0f, 1.0f);
@@ -199,13 +188,38 @@ void PostEffectChain::RenderSceneMaskToTexture(GLSLShaderProgram* shader, const 
 	shader->setUniformVector("rimOptions", rimFactor, rimPower, 0.0f, 0.0f);
 	shader->setUniformVector("rimColor", rimColor.x, rimColor.y, rimColor.z, rimColor.w);
 
-	RenderMaskedModels(maskIndex, mLastCamera, [invert, shader](FBModel* renderModel, FXMaskingShader* maskingShader)
+	// optional depth test against the scene, a masked model behind other geometry doesn't mark its pixels
+	const bool useDepthTest = maskProps.DepthTest && sceneDepthId != 0;
+	if (useDepthTest)
+	{
+		glActiveTexture(GL_TEXTURE0 + CommonEffect::DepthSamplerSlot);
+		glBindTexture(GL_TEXTURE_2D, sceneDepthId);
+		glActiveTexture(GL_TEXTURE0);
+		shader->setUniformUINT("sceneDepthSampler", CommonEffect::DepthSamplerSlot);
+	}
+	const float depthBias = static_cast<float>(maskProps.DepthBias);
+	shader->setUniformVector("depthOptions", useDepthTest ? 1.0f : 0.0f, std::max(0.0f, depthBias), 0.0f, 0.0f);
+
+	const GLint baseColorLoc = shader->findLocation("baseColor");
+	const GLint maskValueLoc = shader->findLocation("maskValue");
+
+	RenderMaskedModels(maskIndex, mLastCamera, [invert, baseColorLoc, maskValueLoc, &data](FBModel* renderModel, FXMaskingShader* maskingShader)
 		{
 			const bool isOcclusionRender = maskingShader->OcclusionRender;
 			bool finalInvert = isOcclusionRender ? !invert : invert;
-			
+
 			const nv::vec4& baseColor = finalInvert ? black : white;
-			shader->setUniformVector("baseColor", baseColor.x, baseColor.y, baseColor.z, baseColor.w);
+			GLSLShaderProgram::setUniformVector(baseColorLoc, baseColor.x, baseColor.y, baseColor.z, baseColor.w);
+
+			// an occlusion model clears the value of models behind it
+			float maskValue = 0.0f;
+			if (!isOcclusionRender)
+			{
+				const auto it = data.maskModelValues.find(renderModel);
+				if (it != data.maskModelValues.cend())
+					maskValue = it->second;
+			}
+			GLSLShaderProgram::setUniformFloat(maskValueLoc, maskValue);
 		});
 
 	shader->UnBind();
@@ -287,9 +301,13 @@ bool PostEffectChain::PrepareChainOrder(std::vector<PostEffectBufferShader*>& ch
 	const int userCount = mSettings->GetNumberOfActiveUserEffects();
 	for (int i = 0; i < userCount; ++i)
 	{
-		if (auto* effect = mSettings->GetActiveUserEffectShader(i))
+		if (EffectShaderUserObject* userObject = mSettings->GetActiveUserEffectObject(i))
 		{
-			chain.push_back(effect);
+			if (PostEffectBufferShader* effect = userObject->GetUserShaderPtr())
+			{
+				userObject->UpdateUserShaderMaskIndex();
+				chain.push_back(effect);
+			}
 		}
 	}
 
@@ -574,31 +592,7 @@ void PostEffectChain::Evaluate(PostEffectContextProxy* effectContextProxy)
 	{
 		data.maskRenderFlags[i] = false;
 	}
-	
-	if (HasAnyMaskUsedByEffect() && HasAnyObjectMasked() && mLastCamera)
-	{
-		for (int i = 0; i < PostPersistentData::NUMBER_OF_MASKS; ++i)
-		{
-			const EMaskingChannel maskId = static_cast<EMaskingChannel>(i);
-			if (IsMaskUsedByEffect(maskId) && IsAnyObjectMaskedByMaskId(maskId))
-			{
-				data.isMaskBlurRequested |= mSettings->Masks[i].BlurMask;
-
-				if (mSettings->Masks[i].UseMixWithMask && mSettings->Masks[i].MixWithMask != maskId)
-				{
-					const int maskIndex2 = static_cast<int>(mSettings->Masks[i].MixWithMask);
-					if (maskIndex2 >= 0 && maskIndex2 < PostPersistentData::NUMBER_OF_MASKS)
-					{
-						data.isMaskMixRequested = true;
-						data.maskRenderFlags[maskIndex2] = true;
-					}
-				}
-
-				data.maskRenderFlags[i] = true;
-				data.isMaskTextureBound = true;
-			}
-		}
-	}
+	data.maskModelValues.clear();
 
 	data.isDepthSamplerBound = false;
 	data.isLinearDepthSamplerBound = false;
@@ -639,6 +633,130 @@ void PostEffectChain::Evaluate(PostEffectContextProxy* effectContextProxy)
 		propertyProcessor.CollectUIValues(effectComponent, effectContextProxy, effect, effect->GetMaskIndex());
 		//effect->CollectUIValues(effectContextProxy);
 	}
+
+	// masks are found after the values are collected, the source effects (and their mask channels) are known then
+	PrepareMasks(data, effectContextProxy);
+}
+
+void PostEffectChain::CollectMaskUsage(const PostEffectBufferShader* effect, PostEffectContextProxy* effectContextProxy,
+	bool (&usedMasks)[PostPersistentData::NUMBER_OF_MASKS], const int depth) const
+{
+	constexpr int MAX_SOURCE_DEPTH{ 8 };
+	if (!effect || depth > MAX_SOURCE_DEPTH)
+		return;
+
+	const int maskIndex = effect->GetMaskIndex();
+	if (maskIndex >= 0 && maskIndex < PostPersistentData::NUMBER_OF_MASKS)
+	{
+		usedMasks[maskIndex] = true;
+	}
+
+	// effects connected as sources (render to texture inputs)
+	const PostEffectBufferShader::SourceShadersMapConst sourceShaders = effect->GetSourceShadersConst(effectContextProxy);
+	for (const ShaderPropertyValue* propValue : sourceShaders)
+	{
+		const EffectShaderUserObject* userObject = propValue->GetShaderUserObject<EffectShaderUserObject>();
+		if (userObject && userObject->GetUserShaderPtr())
+		{
+			CollectMaskUsage(userObject->GetUserShaderPtr(), effectContextProxy, usedMasks, depth + 1);
+		}
+	}
+}
+
+void PostEffectChain::PrepareMasks(RenderData& data, PostEffectContextProxy* effectContextProxy)
+{
+	if (!mSettings->UseCompositeMasking || !mLastCamera || !HasAnyObjectMasked())
+		return;
+
+	// mask channels used by the chain, by built-in and user effects and by effects connected as sources
+	bool usedMasks[PostPersistentData::NUMBER_OF_MASKS]{ false, false, false, false };
+
+	if (mSettings->EnableMaskingForAllEffects)
+	{
+		const int globalMaskIndex = mSettings->GetGlobalMaskIndex();
+		if (globalMaskIndex >= 0 && globalMaskIndex < PostPersistentData::NUMBER_OF_MASKS)
+			usedMasks[globalMaskIndex] = true;
+	}
+
+	for (const PostEffectBufferShader* effect : data.mChain)
+	{
+		if (effect && effect->IsActive())
+		{
+			CollectMaskUsage(effect, effectContextProxy, usedMasks, 0);
+		}
+	}
+
+	for (int i = 0; i < PostPersistentData::NUMBER_OF_MASKS; ++i)
+	{
+		const EMaskingChannel maskId = static_cast<EMaskingChannel>(i);
+		if (!usedMasks[i] || !IsAnyObjectMaskedByMaskId(maskId))
+			continue;
+
+		data.isMaskBlurRequested |= mSettings->Masks[i].BlurMask;
+
+		if (mSettings->Masks[i].UseMixWithMask && mSettings->Masks[i].MixWithMask != maskId)
+		{
+			const int maskIndex2 = static_cast<int>(mSettings->Masks[i].MixWithMask);
+			if (maskIndex2 >= 0 && maskIndex2 < PostPersistentData::NUMBER_OF_MASKS)
+			{
+				data.isMaskMixRequested = true;
+				data.maskRenderFlags[maskIndex2] = true;
+			}
+		}
+
+		data.maskRenderFlags[i] = true;
+		data.isMaskTextureBound = true;
+	}
+
+	if (data.isMaskTextureBound)
+	{
+		CollectMaskModelValues(data, effectContextProxy->GetEvaluateInfo());
+	}
+}
+
+void PostEffectChain::CollectMaskModelValues(RenderData& data, FBEvaluateInfo* evaluateInfo)
+{
+	// a value per masked model, written into the mask .g channel (see RenderSceneMaskToTexture)
+	FBScene* scene = FBSystem::TheOne().Scene;
+
+	for (int i = 0, count = scene->Shaders.GetCount(); i < count; ++i)
+	{
+		if (!FBIS(scene->Shaders[i], FXMaskingShader))
+			continue;
+		FXMaskingShader* maskingShader = FBCast<FXMaskingShader>(scene->Shaders[i]);
+		if (!maskingShader)
+			continue;
+
+		for (int j = 0, dstCount = maskingShader->GetDstCount(); j < dstCount; ++j)
+		{
+			FBPlug* dst = maskingShader->GetDst(j);
+			if (!FBIS(dst, FBModel))
+				continue;
+
+			FBModel* model = static_cast<FBModel*>(dst);
+			data.maskModelValues[model] = ComputeMaskModelValue(model, evaluateInfo);
+		}
+	}
+}
+
+float PostEffectChain::ComputeMaskModelValue(FBModel* model, FBEvaluateInfo* evaluateInfo)
+{
+	// the first material Emissive Factor, the mask is 8 bit so the value is scaled down and clamped
+	if (!model || model->Materials.GetCount() == 0)
+		return 0.0f;
+
+	FBMaterial* material = model->Materials[0];
+	if (!material)
+		return 0.0f;
+
+	double emissiveFactor = 0.0;
+	if (evaluateInfo)
+		material->EmissiveFactor.GetData(&emissiveFactor, sizeof(double), evaluateInfo);
+	else
+		emissiveFactor = material->EmissiveFactor;
+
+	const float value = static_cast<float>(emissiveFactor) / MASK_VALUE_SCALE;
+	return std::clamp(value, 0.0f, 1.0f);
 }
 
 void PostEffectChain::Synchronize()
@@ -675,11 +793,14 @@ bool PostEffectChain::Render(
 	// 2. prepare and render into masks
 	auto effectCollection = effectContextProxy->GetEffectCollection();
 
+	// the scene depth for a depth-tested mask
+	const GLuint sceneDepthId = (doubleBufferRequest->GetPtr()) ? doubleBufferRequest->GetPtr()->GetDepthObject() : 0;
+
 	for (int i = 0; i < PostPersistentData::NUMBER_OF_MASKS; ++i)
 	{
 		if (data.maskRenderFlags[i])
 		{
-			RenderSceneMaskToTexture(effectCollection->mShaderSceneMasked.get(), i, mSettings->Masks[i], buffers);
+			RenderSceneMaskToTexture(effectCollection->mShaderSceneMasked.get(), i, mSettings->Masks[i], buffers, data, sceneDepthId);
 		}
 	}
 
@@ -794,27 +915,25 @@ bool PostEffectChain::Render(
 			glBindTexture(GL_TEXTURE_2D, 0);
 		}
 
+		// rendered masks, an effect (or a source effect) with own mask channel binds it (see PostEffectBufferShader::Render)
+		GLuint maskTextureIds[PostEffectRenderContext::MASK_COUNT]{ 0, 0, 0, 0 };
+		static_assert(PostEffectRenderContext::MASK_COUNT == PostPersistentData::NUMBER_OF_MASKS, "mask count mismatch");
+		for (int i = 0; i < PostPersistentData::NUMBER_OF_MASKS; ++i)
+		{
+			if (data.maskRenderFlags[i])
+				maskTextureIds[i] = maskRequest->GetColorObject(i);
+		}
+		const GLuint globalMaskTextureId = (data.isMaskTextureBound) ? maskRequest->GetColorObject(globalMaskingIndex) : 0;
+
 		// render each effect in order
-		
+
 		for (const auto& effect : effectChain)
 		{
 			if (!effect || !effect->IsActive())
 			{
 				continue;
 			}
-			
-			// activate local mask for the effect if applied
-			bool customMaskBinded = false;
-			const int maskIndex = effect->GetMaskIndex();
-			if (maskIndex >= 0 && data.maskRenderFlags[maskIndex] && maskIndex != globalMaskingIndex)
-			{
-				const GLuint maskTextureId = maskRequest->GetColorObject(maskIndex);
-				glActiveTexture(GL_TEXTURE0 + CommonEffect::MaskSamplerSlot);
-				glBindTexture(GL_TEXTURE_2D, maskTextureId);
-				glActiveTexture(GL_TEXTURE0);
-				customMaskBinded = true;
-			}
-			
+
 			doubleBufferRequest->Swap(); // current written goes to read and we are ready to write from a shader
 
 			const GLuint srcTex = doubleBuffer->GetColorObject(doubleBufferRequest->GetReadAttachment());
@@ -831,17 +950,10 @@ bool PostEffectChain::Render(
 			renderContext.generateMips = generateMips;
 			renderContext.userTextureSlot = CommonEffect::UserSamplerSlot;
 			renderContext.isHistoryAllowed = true;
+			std::copy(std::begin(maskTextureIds), std::end(maskTextureIds), std::begin(renderContext.maskTextureIds));
+			renderContext.boundMaskTextureId = globalMaskTextureId;
 
 			effect->Render(renderContext, effectContextProxy);
-
-			// if local masking index was used, switch back to global mask for next effect
-			if (customMaskBinded)
-			{
-				const GLuint maskTextureId = maskRequest->GetColorObject(globalMaskingIndex);
-				glActiveTexture(GL_TEXTURE0 + CommonEffect::MaskSamplerSlot);
-				glBindTexture(GL_TEXTURE_2D, maskTextureId);
-				glActiveTexture(GL_TEXTURE0);
-			}
 		}
 
 		lSuccess = true;

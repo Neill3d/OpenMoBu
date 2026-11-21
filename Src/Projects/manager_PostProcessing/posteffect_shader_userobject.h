@@ -314,6 +314,15 @@ public:
 
 	PostEffectBufferShader* GetUserShaderPtr() const { return mUserShader.get(); }
 
+	//! own mask channel of the effect (Use Masking and Masking Channel), -1 for the global mask
+	int GetOwnMaskIndex() { return (UseMasking) ? static_cast<int>(MaskingChannel.AsInt()) : -1; }
+	//! write the own mask channel into the user shader, the render binds that mask (see PostEffectBufferShader::Render)
+	void UpdateUserShaderMaskIndex()
+	{
+		if (mUserShader)
+			mUserShader->SetMaskIndex(GetOwnMaskIndex());
+	}
+
 	// recalculate width and height based on shader resolution option
 	void RecalculateWidthAndHeight(int& w, int& h) const;
 

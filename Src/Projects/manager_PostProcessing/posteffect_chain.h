@@ -27,6 +27,7 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 #include <atomic>
 #include <memory>
 #include <bitset>
+#include <unordered_map>
 
 // forward
 class PostEffectBuffers;
@@ -94,6 +95,7 @@ protected:
 		bool isMaskMixRequested = false;
 
 		bool maskRenderFlags[PostPersistentData::NUMBER_OF_MASKS] = { false, false, false, false };
+		std::unordered_map<FBModel*, float> maskModelValues; //!< a value per masked model, written into the mask .g channel
 
 		bool isDepthSamplerBound = false;
 		bool isLinearDepthSamplerBound = false;
@@ -178,16 +180,6 @@ private:
 	void SendPreview(PostEffectBuffers* buffers, double systime);
 
 	/// <summary>
-	/// return true if a global masking active and any of effects uses a masking
-	/// </summary>
-	bool HasAnyMaskUsedByEffect() const;
-
-	/// <summary>
-	/// return true if global masking channel or any effect channel is equal to a given one
-	/// </summary>
-	bool IsMaskUsedByEffect(const EMaskingChannel maskId) const;
-
-	/// <summary>
 	/// return true if there is any model with FXMaskingShader, so that we could render it into a masking texture
 	/// </summary>
 	bool HasAnyObjectMasked() const;
@@ -197,7 +189,23 @@ private:
 	/// </summary>
 	bool IsAnyObjectMaskedByMaskId(const EMaskingChannel maskId) const;
 
-	void RenderSceneMaskToTexture(GLSLShaderProgram* shader, const int maskIndex, PostPersistentData::SMaskProperties& maskProps, PostEffectBuffers* buffers);
+	/// <summary>
+	/// the mask .g channel keeps the first material Emissive Factor divided by this scale (clamped to 0..1)
+	/// </summary>
+	static constexpr float MASK_VALUE_SCALE{ 4.0f };
+
+	/// <summary>
+	/// find mask channels used by the chain effects (built-in, user effects and effects connected as sources),
+	///  fill mask render flags and per model mask values
+	/// </summary>
+	void PrepareMasks(RenderData& data, PostEffectContextProxy* effectContextProxy);
+	void CollectMaskUsage(const PostEffectBufferShader* effect, PostEffectContextProxy* effectContextProxy,
+		bool (&usedMasks)[PostPersistentData::NUMBER_OF_MASKS], const int depth) const;
+	void CollectMaskModelValues(RenderData& data, FBEvaluateInfo* evaluateInfo);
+	static float ComputeMaskModelValue(FBModel* model, FBEvaluateInfo* evaluateInfo);
+
+	void RenderSceneMaskToTexture(GLSLShaderProgram* shader, const int maskIndex, PostPersistentData::SMaskProperties& maskProps, 
+		PostEffectBuffers* buffers, const RenderData& data, const GLuint sceneDepthId);
 };
 
 

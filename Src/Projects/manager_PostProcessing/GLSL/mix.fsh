@@ -34,6 +34,8 @@ void main (void)
 	else if (gBloom.z > 0.0)
 	{
 		FragColor = gBloom.z - ((gBloom.z - colorA) * colorB);
+		// mask mix: the .g channel keeps a per model value of the first mask (see scene_masked.glslf)
+		FragColor.g = colorA.g;
 	}
 	else
 	{

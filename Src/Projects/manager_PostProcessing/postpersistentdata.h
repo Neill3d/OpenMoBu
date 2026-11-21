@@ -256,6 +256,8 @@ public: // PROPERTIES
 		FBPropertyAnimatableDouble	MaskRimPower;	//!< rim effect power, amplify the emulated mask falloff effect
 		FBPropertyBool				UseMixWithMask;
 		FBPropertyBaseEnum<EMaskingChannel>	MixWithMask;	//!< multiply a given mask with another mask (could be used for a mask subtraction)
+		FBPropertyBool				DepthTest;		//!< masked models are tested against the scene depth, a model behind other geometry doesn't mark its pixels
+		FBPropertyDouble			DepthBias;		//!< a depth test tolerance in scene units
 
 		void SetDefaultValues();
 	};

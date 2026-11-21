@@ -45,6 +45,11 @@ struct PostEffectRenderContext
 
 	bool generateMips{ false };
 
+	// MASKS: rendered mask textures, an effect with own mask channel binds it on the mask sampler slot (see PostEffectBufferShader::Render)
+	static constexpr int MASK_COUNT{ 4 };
+	GLuint maskTextureIds[MASK_COUNT]{ 0, 0, 0, 0 }; //!< 0 - the mask is not rendered in this frame
+	GLuint boundMaskTextureId{ 0 }; //!< the mask texture bound on the mask sampler slot before the effect is rendered
+
 	// HISTORY: an effect that reads historySampler keeps its output of the previous draw at this site
 	bool isHistoryAllowed{ false }; //!< the effects chain and the sources it renders, not the texture user effect
 	uint32_t historySiteKey{ 0 }; //!< a hash of the site name, 0 - the effect is drawn in the effects chain

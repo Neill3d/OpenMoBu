@@ -533,6 +533,8 @@ bool EffectShaderPropertyProcessor::CollectUIValues(FBComponent* component, Post
 
 						if (shaderUserObject && shaderUserObject->GetUserShaderPtr())
 						{
+							// a source effect renders with its own mask channel
+							shaderUserObject->UpdateUserShaderMaskIndex();
 							CollectUIValues(shaderUserObject, effectContext, shaderUserObject->GetUserShaderPtr(), maskIndex);
 						}
 					}
@@ -907,6 +909,39 @@ void PostEffectBufferShader::Render(PostEffectRenderContext& renderContext, Post
 	}
 	
 	PreRender(renderContext, effectContext);
+
+	// an own mask channel of the effect, the bound mask is restored at the end (sources are rendered with own masks in PreRender)
+	struct MaskRestoreScope
+	{
+		PostEffectRenderContext& context;
+		GLuint prevTextureId{ 0 };
+		bool active{ false };
+		~MaskRestoreScope()
+		{
+			if (!active)
+				return;
+			glActiveTexture(GL_TEXTURE0 + CommonEffect::MaskSamplerSlot);
+			glBindTexture(GL_TEXTURE_2D, prevTextureId);
+			glActiveTexture(GL_TEXTURE0);
+			context.boundMaskTextureId = prevTextureId;
+		}
+	} maskRestoreScope{ renderContext };
+
+	if (mMaskIndex >= 0 && mMaskIndex < PostEffectRenderContext::MASK_COUNT)
+	{
+		const GLuint maskTextureId = renderContext.maskTextureIds[mMaskIndex];
+		if (maskTextureId != 0 && maskTextureId != renderContext.boundMaskTextureId)
+		{
+			glActiveTexture(GL_TEXTURE0 + CommonEffect::MaskSamplerSlot);
+			glBindTexture(GL_TEXTURE_2D, maskTextureId);
+			glActiveTexture(GL_TEXTURE0);
+
+			// nested renders (sub-effects of this effect) restore to this mask
+			maskRestoreScope.prevTextureId = renderContext.boundMaskTextureId;
+			maskRestoreScope.active = true;
+			renderContext.boundMaskTextureId = maskTextureId;
+		}
+	}
 
 	if (!Bind())
 	{

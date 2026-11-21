@@ -274,6 +274,8 @@ void PostPersistentData::AddPropertiesToPropertyViewManager()
 	AddPropertyView("Mask A Rim Power", "Common Setup.Mask A");
 	AddPropertyView("Use Mask A To Mix", "Common Setup.Mask A");
 	AddPropertyView("Mask A Mix With", "Common Setup.Mask A");
+	AddPropertyView("Mask A Depth Test", "Common Setup.Mask A");
+	AddPropertyView("Mask A Depth Bias", "Common Setup.Mask A");
 
 	AddPropertyView("Invert Mask B", "Common Setup.Mask B");
 	AddPropertyView("Blur Mask B", "Common Setup.Mask B");
@@ -282,6 +284,8 @@ void PostPersistentData::AddPropertiesToPropertyViewManager()
 	AddPropertyView("Mask B Rim Power", "Common Setup.Mask B");
 	AddPropertyView("Use Mask B To Mix", "Common Setup.Mask B");
 	AddPropertyView("Mask B Mix With", "Common Setup.Mask B");
+	AddPropertyView("Mask B Depth Test", "Common Setup.Mask B");
+	AddPropertyView("Mask B Depth Bias", "Common Setup.Mask B");
 
 	AddPropertyView("Invert Mask C", "Common Setup.Mask C");
 	AddPropertyView("Blur Mask C", "Common Setup.Mask C");
@@ -290,6 +294,8 @@ void PostPersistentData::AddPropertiesToPropertyViewManager()
 	AddPropertyView("Mask C Rim Power", "Common Setup.Mask C");
 	AddPropertyView("Use Mask C To Mix", "Common Setup.Mask C");
 	AddPropertyView("Mask C Mix With", "Common Setup.Mask C");
+	AddPropertyView("Mask C Depth Test", "Common Setup.Mask C");
+	AddPropertyView("Mask C Depth Bias", "Common Setup.Mask C");
 
 	AddPropertyView("Invert Mask D", "Common Setup.Mask D");
 	AddPropertyView("Blur Mask D", "Common Setup.Mask D");
@@ -298,6 +304,8 @@ void PostPersistentData::AddPropertiesToPropertyViewManager()
 	AddPropertyView("Mask D Rim Power", "Common Setup.Mask D");
 	AddPropertyView("Use Mask D To Mix", "Common Setup.Mask D");
 	AddPropertyView("Mask D Mix With", "Common Setup.Mask D");
+	AddPropertyView("Mask D Depth Test", "Common Setup.Mask D");
+	AddPropertyView("Mask D Depth Bias", "Common Setup.Mask D");
 
 	AddPropertyView("Enable Masking For All Effects", "Common Setup");
 	AddPropertyView("Global Masking Channel", "Common Setup");
@@ -568,6 +576,12 @@ bool PostPersistentData::FBCreate()
 
 		snprintf(buffer, sizeof(char) * 64, "Mask %c Mix With", MASK_INDEX_NAMES[i]);
 		FBPropertyPublish(this, Masks[i].MixWithMask, buffer, nullptr, nullptr);
+
+		snprintf(buffer, sizeof(char) * 64, "Mask %c Depth Test", MASK_INDEX_NAMES[i]);
+		FBPropertyPublish(this, Masks[i].DepthTest, buffer, nullptr, nullptr);
+
+		snprintf(buffer, sizeof(char) * 64, "Mask %c Depth Bias", MASK_INDEX_NAMES[i]);
+		FBPropertyPublish(this, Masks[i].DepthBias, buffer, nullptr, nullptr);
 	}
 
 	// SSAO
@@ -880,6 +894,7 @@ bool PostPersistentData::FBCreate()
 	{
 		Masks[i].UseRimForMask.SetMinMax(0.0, 100.0);
 		Masks[i].MaskRimPower.SetMinMax(0.0, 200.0);
+		Masks[i].DepthBias.SetMinMax(0.0, 1000.0);
 	}
 
 	// DONE: READ default values from config file !
@@ -905,6 +920,8 @@ void PostPersistentData::SMaskProperties::SetDefaultValues()
 	MaskRimPower = 100.0;
 	UseMixWithMask = false;
 	MixWithMask = EMaskingChannel::eMaskA;
+	DepthTest = false;
+	DepthBias = 1.0;
 }
 
 void PostPersistentData::DefaultValues()
@@ -1759,7 +1776,7 @@ bool PostPersistentData::HasAnyActiveMasking() const
 
 	return (EnableMaskingForAllEffects || FishEye_UseMasking || ColorCorrection_UseMasking
 		|| Vign_UseMasking || FilmGrain_UseMasking || LensFlare_UseMasking
-		|| SSAO_UseMasking || DOF_UseMasking || Disp_UseMasking);
+		|| SSAO_UseMasking || DOF_UseMasking || Disp_UseMasking || MotionBlur_UseMasking);
 }
 
 bool PostPersistentData::IsMaskActive(const EMaskingChannel maskId) const
@@ -1776,7 +1793,8 @@ bool PostPersistentData::IsMaskActive(const EMaskingChannel maskId) const
 		LensFlare_UseMasking && LensFlare_MaskingChannel == maskId,
 		SSAO_UseMasking && SSAO_MaskingChannel == maskId,
 		DOF_UseMasking && DOF_MaskingChannel == maskId,
-		Disp_UseMasking && Disp_MaskingChannel == maskId
+		Disp_UseMasking && Disp_MaskingChannel == maskId,
+		MotionBlur_UseMasking && MotionBlur_MaskingChannel == maskId
 	};
 
 	for (const bool flag : effectMaskFlags)

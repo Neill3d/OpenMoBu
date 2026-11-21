@@ -59,7 +59,7 @@ So you write only `void mainImage(out vec4 fragColor, in vec2 fragCoord)` and us
 | `depthSampler` | 1 | Scene depth buffer, non-linear (window-space depth, 0..1). | Bound only when an effect in the chain uses it. |
 | `linearDepthSampler` | 2 | Linear depth: positive camera-space distance in scene units (`.r`). | Produced only when an effect in the chain uses it. It can be half resolution. |
 | `normalSampler` | 3 | World-space normals. | **Not produced yet**, so don't rely on it. |
-| `maskSampler` | 4 | The mask channel selected for the effect; the mask value is in `.r`. | Use it together with `useMasking`. |
+| `maskSampler` | 4 | The mask channel selected for the effect. `.r` is the mask coverage, `.g` is a value per model (see [Masks](#masks)). | Use it together with `useMasking`. |
 | `historySampler` | 5 | The effect's own output of its previous draw. | Kept only when the shader reads it. See [History of the effect output](#history-of-the-effect-output). |
 
 Texture properties of the shader (`sampler2D` user properties) are bound from slot 6 on.
@@ -98,6 +98,36 @@ if (useMasking > 0.0)
 
 - For built-in effects, the clip values come from the post-processing settings: `upperClip` = **Bottom Clip Percent** / 100, and `lowerClip` = 1 − **Top Clip Percent** / 100.
 - User effects have no clip properties of their own, so they get `upperClip = 0` and `lowerClip = 1`, which means no clipping.
+
+### Masks
+
+Models get into a mask through an **FX Masking** shader, with **Mask A**…**Mask D** on to pick the masks. The post-processing setting **Use Masking** must be on.
+
+**Which mask an effect reads:**
+- A user effect with **Use Masking** on reads its own **Masking Channel**. That also applies to a user effect connected as a source of another effect, which reads its own channel and not the channel of the effect it feeds.
+- An effect with **Use Masking** off reads the **Global Masking Channel**.
+- A mask is drawn only when an active effect in the chain, or one of its sources, uses it. **Enable Masking For All Effects** makes the global channel used as well.
+
+**What the mask holds:**
+
+| Channel | Content |
+|---|---|
+| `.r` | Coverage: 1 on the masked models, 0 elsewhere (the other way round with **Invert Mask**). **Use Rim For Mask**, **Blur Mask** and **Mix With** work on it. |
+| `.g` | A value per model: the model's first material **Emissive Factor** / 4, clamped to 0..1. It's read at evaluation, so animated emissive is followed in file renders too. It's 0 where there's no model, and 0 for **Occlusion Render** models. **Mix With** doesn't change it. |
+
+Read the emissive back as `texture(maskSampler, uv).g * 4.0`. The mask is 8 bits per channel, so emissive above 4 is clipped, and the step is about 0.016.
+
+**Depth test.** With **Mask X Depth Test** on, masked models are tested against the scene depth. A model behind other geometry doesn't mark its pixels, and where masked models overlap, the front one wins. **Mask X Depth Bias** is a tolerance in scene units (1 by default). Raise it if a model's own surface flickers in the mask. Depth Test is off by default. With it off, models are drawn without any depth test, so a masked model behind a wall still marks the wall's pixels, and where models overlap, the one drawn last sets `.g`.
+
+**A model whose only shader is FX Masking isn't drawn in the scene.** FX Masking draws nothing in the normal render; the model is only drawn into the mask. To keep the model visible, add another shader to it as well, for example **Default Shader**.
+
+Example, a glow by each model's emissive:
+
+```glsl
+vec4 mask = texture(maskSampler, texCoord);
+float emissive = mask.g * 4.0;
+FragColor.rgb = texture(inputSampler, texCoord).rgb * emissive * mask.r * useMasking;
+```
 
 ---
 
