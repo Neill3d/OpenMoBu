@@ -184,6 +184,7 @@ public:
 	static constexpr const char* MOTIONBLUR_MASKING_CHANNEL = "Motion Blur Masking Channel";
 
 	static constexpr const char* MOTIONBLUR_AMOUNT = "Motion Blur Amount";
+	static constexpr const char* MOTIONBLUR_DIRECTION = "Motion Blur Direction";
 
 	// SSAO
 
@@ -413,6 +414,7 @@ public: // PROPERTIES
 	FBPropertyBaseEnum<EMaskingChannel>	MotionBlur_MaskingChannel;
 
 	FBPropertyAnimatableDouble	MotionBlurAmount;
+	FBPropertyBaseEnum<EMotionBlurDirection>	MotionBlurDirection; //!< a trail behind the motion or a blur both ways
 
 	// 3d DOF
 	FBPropertyAnimatableBool	DepthOfField;

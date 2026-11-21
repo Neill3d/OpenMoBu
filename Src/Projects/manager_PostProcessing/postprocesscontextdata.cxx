@@ -835,6 +835,7 @@ void PostProcessContextData::PrepareContextParameters(PostEffectContextProxy::Pa
     contextParametersOut.sysTimeDT = systemTimeDT;
     contextParametersOut.localTime = localTimeSecs;
     contextParametersOut.localTimeDT = localTimeDT;
+    contextParametersOut.frameDuration = FBTime(0, 0, 0, 1).GetSecondDouble();
 }
 
 void PostProcessContextData::PrepareContextParametersForCamera(PostEffectContextProxy::Parameters& contextParametersOut, FBCamera* pCamera, int nPane) const

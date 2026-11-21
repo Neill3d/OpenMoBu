@@ -34,6 +34,13 @@ enum EFlareType
 	flare3,
 };
 
+// where the motion blur exposure is, relative to the current frame
+enum EMotionBlurDirection
+{
+	eMotionBlurTrail,		//!< the shutter closes at the current frame, a trail behind the motion
+	eMotionBlurBothWays		//!< the shutter is centred on the current frame, a blur both ways
+};
+
 // 
 enum EMaskingChannel
 {

@@ -34,25 +34,31 @@ const char* EffectShaderMotionBlur::GetMaskingChannelPropertyName() const noexce
 
 void EffectShaderMotionBlur::OnPopulateProperties(ShaderPropertyScheme* scheme)
 {
-	mDt = scheme->AddProperty("dt", "dt", EPropertyType::FLOAT)
+	// NOTE: Motion Blur Amount is a percent of the camera motion between two frames, 100 is the whole motion
+	mAmount = scheme->AddProperty(PostPersistentData::MOTIONBLUR_AMOUNT, "amount")
+		.SetFlag(PropertyFlag::SKIP)
+		.SetScale(0.01f)
+		.GetProxy();
+
+	// Motion Blur Direction, the exposure starts shutterOffset frames back from the current one
+	mShutterOffset = scheme->AddProperty("shutterOffset", "shutterOffset", EPropertyType::FLOAT)
 		.SetFlag(PropertyFlag::SKIP)
 		.GetProxy();
 }
 
 bool EffectShaderMotionBlur::OnCollectUI(PostEffectContextProxy* effectContext, int maskIndex) const
 {
-	if (!effectContext->GetCamera() || !effectContext->GetPostProcessData())
+	const PostPersistentData* data = effectContext->GetPostProcessData();
+	if (!effectContext->GetCamera() || !data)
 		return false;
 
-	const int localFrame = effectContext->GetLocalFrame(); 
-	
-	if (0 == localFrame || (localFrame != mLastLocalFrame))
-	{
-		ShaderPropertyWriter writer(this, effectContext);
-		writer(mDt, static_cast<float>(effectContext->GetLocalTimeDT()));
+	// NOTE: the motion comes from prevModelViewProj, the camera one animation frame back
+	ShaderPropertyWriter writer(this, effectContext);
+	const EMotionBlurDirection direction = data->MotionBlurDirection;
+	const float shutterOffset = (direction == eMotionBlurBothWays) ? -0.5f : 0.0f;
 
-		mLastLocalFrame = effectContext->GetLocalFrame();
-	}
+	writer(mAmount, static_cast<float>(data->MotionBlurAmount))
+		(mShutterOffset, shutterOffset);
 
 	return true;
 }

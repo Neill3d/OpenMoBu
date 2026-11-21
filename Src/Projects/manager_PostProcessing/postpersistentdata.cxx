@@ -70,6 +70,12 @@ const char * FBPropertyBaseEnum<EFlareType>::mStrings[] = {
 	0
 };
 
+const char* FBPropertyBaseEnum<EMotionBlurDirection>::mStrings[] = {
+	"Trail",
+	"Both Ways",
+	0
+};
+
 const char* FBPropertyBaseEnum<EMaskingChannel>::mStrings[] = {
 	"Mask A",
 	"Mask B",
@@ -584,6 +590,7 @@ bool PostPersistentData::FBCreate()
 	FBPropertyPublish(this, MotionBlur_UseMasking, MOTIONBLUR_USE_MASKING, nullptr, nullptr);
 	FBPropertyPublish(this, MotionBlur_MaskingChannel, MOTIONBLUR_MASKING_CHANNEL, nullptr, nullptr);
 	FBPropertyPublish(this, MotionBlurAmount, MOTIONBLUR_AMOUNT, nullptr, nullptr);
+	FBPropertyPublish(this, MotionBlurDirection, MOTIONBLUR_DIRECTION, nullptr, nullptr);
 	
 	// Depth Of Field
 
@@ -1014,6 +1021,7 @@ void PostPersistentData::DefaultValues()
 	//
 	MotionBlur = false;
 	MotionBlurAmount = 20.0;
+	MotionBlurDirection = eMotionBlurTrail;
 
 	//
 	mResetFarPlane = 99999.90;

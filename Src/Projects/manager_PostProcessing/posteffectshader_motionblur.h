@@ -55,10 +55,7 @@ protected:
 	virtual bool OnCollectUI(PostEffectContextProxy* effectContext, int maskIndex) const override;
 
 private:
-	
-	ShaderPropertyProxy mDt;
 
-	FBMatrix			mLastModelViewProj;
-	
-	mutable int			mLastLocalFrame{ -1 };
+	ShaderPropertyProxy mAmount;
+	ShaderPropertyProxy mShutterOffset;
 };

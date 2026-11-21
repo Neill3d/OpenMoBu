@@ -167,7 +167,7 @@ All values are for the camera of the processed view, evaluated for the current f
 | `projection` | `mat4` | Camera projection matrix. |
 | `modelViewProj` | `mat4` | `projection * modelView`. |
 | `invModelViewProj` | `mat4` | Inverse of `modelViewProj` (clip space → world space). |
-| `prevModelViewProj` | `mat4` | `modelViewProj` of the previous frame (motion vectors). |
+| `prevModelViewProj` | `mat4` | `modelViewProj` of the camera one animation frame earlier, for motion vectors. In real-time playback the viewer draws at its own rate, so the matrix is interpolated between the drawn frames around that time; the motion always covers one frame, however often the viewer draws. It equals `modelViewProj` (no motion) on the first frame, after a camera switch, and when time jumps (more than 3 frames forward, or any step back), and covers less than a frame during the first frame after that. A redraw of the same time keeps it. |
 | `zNear` | `float` | Camera **Near Plane** distance, in scene units. |
 | `zFar` | `float` | Camera **Far Plane** distance, in scene units. |
 | `cameraIsOrtho` | `float` | 1 for an orthogonal camera, 0 for a perspective one. |

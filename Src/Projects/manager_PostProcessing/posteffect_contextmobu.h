@@ -17,6 +17,7 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 #include <limits>
 #include <ctime>
 #include <stdint.h>
+#include <vector>
 
 #include "posteffect_chain.h"
 #include "shaderproperty_storage.h"
@@ -95,6 +96,30 @@ private:
 	// NOTE: this class is already thread-safe, call shaderPropertyStorage.CommitWrite(0);
 	ShaderPropertyStorage shaderPropertyStorage; //!< storage for shader properties
 
+	// render thread, modelview-projection matrices of the rendered frames for the prevModelViewProj system uniform
+	struct RenderMotionState
+	{
+		static constexpr double MAX_FRAME_STEP{ 3.0 }; //!< in frames, a longer step forward is a jump, real-time playback could drop a few frames
+		static constexpr size_t MAX_SAMPLES{ 64 }; //!< the viewer could draw many times per animation frame
+
+		struct Sample
+		{
+			double localTime{ 0.0 };
+			float modelViewProj[16]{ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+		};
+
+		FBCamera* camera{ nullptr };
+		//! rendered frames from the oldest to the current one, they cover one animation frame back from the current time
+		std::vector<Sample> samples;
+
+		float prevModelViewProj[16]{ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }; //!< the camera one animation frame back, for the shaders
+	};
+
+	RenderMotionState mRenderMotion;
+
+	// render thread, find the matrix of the previous frame for the frame that is going to be rendered
+	void UpdateRenderMotion(const PostEffectContextProxy::Cache& cache);
+
 	void SwapCacheIndices();
 
 	// update parameters for write cache
@@ -102,4 +127,6 @@ private:
 
 	void PrepareCache(PostEffectContextProxy::Cache& cacheOut, FBCamera* camera, FBEvaluateInfo* pEvaluateInfoIn);
 	static void PrepareDate(PostEffectContextProxy::Cache& cacheOut);
+	// a world to OpenGL view space matrix from the evaluated camera transform
+	static void ComputeModelView(FBMatrix& modelViewOut, FBCamera* camera, const FBVector3d& position, FBEvaluateInfo* pEvaluateInfoIn);
 };
