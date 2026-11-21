@@ -117,8 +117,8 @@ public:
 		float modelViewProjF[16]{ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 		float invModelViewProjF[16]{ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 		// NOTE: the evaluation doesn't know which frame was rendered before, it's the current matrix (no motion) here,
-		//  the render thread provides the camera one animation frame back (see PostEffectContextProxy::SetPrevModelViewProjMatrixF)
-		float prevModelViewProjF[16]{ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+		//  the render thread provides the camera one animation frame back (see PostEffectContextProxy::SetPrevFrameModelViewProjMatrixF)
+		float prevFrameModelViewProjF[16]{ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 		float cameraPositionF[3]{ 0.0f, 0.0f, 0.0f };
 		float iDate[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
 
@@ -126,10 +126,6 @@ public:
 		CameraLens cameraLens;
 
 		bool isCameraOrtho{ false };
-
-		// DIAGNOSTIC: differences of the matrices built from the camera transform and the matrices of GetCameraMatrix
-		float diagModelViewDiff{ 0.0f };
-		float diagModelViewProjDiff{ 0.0f };
 	};
 
 public:
@@ -184,13 +180,13 @@ public:
 	[[nodiscard]] double* GetModelViewProjMatrix() const noexcept { return cache.modelViewProj; }
 	[[nodiscard]] const float* GetModelViewProjMatrixF() const noexcept { return cache.modelViewProjF; }
 	// returns the modelview-projection matrix of the previous frame
-	[[nodiscard]] const float* GetPrevModelViewProjMatrixF() const noexcept
+	[[nodiscard]] const float* GetPrevFrameModelViewProjMatrixF() const noexcept
 	{
-		return (prevModelViewProjF) ? prevModelViewProjF : cache.prevModelViewProjF;
+		return (prevFrameModelViewProjF) ? prevFrameModelViewProjF : cache.prevFrameModelViewProjF;
 	}
 	// render thread, the camera one animation frame back (see PostEffectContextMoBu::UpdateRenderMotion),
 	//  the matrix has to outlive the proxy
-	void SetPrevModelViewProjMatrixF(const float* matrixIn) noexcept { prevModelViewProjF = matrixIn; }
+	void SetPrevFrameModelViewProjMatrixF(const float* matrixIn) noexcept { prevFrameModelViewProjF = matrixIn; }
 	// returns the inverse of the modelview-projection matrix
 	[[nodiscard]] const float* GetInvModelViewProjMatrixF() const noexcept { return cache.invModelViewProjF; }
 
@@ -237,5 +233,5 @@ private:
 	PostEffectChain* effectChain{ nullptr };
 	ShaderPropertyStorage::EffectMap* effectPropertyMap{ nullptr };
 	const Cache& cache;
-	const float* prevModelViewProjF{ nullptr }; //!< overrides the cache value when set
+	const float* prevFrameModelViewProjF{ nullptr }; //!< overrides the cache value when set
 };

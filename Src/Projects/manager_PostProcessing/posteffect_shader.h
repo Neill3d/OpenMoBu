@@ -36,7 +36,9 @@ namespace CommonEffect {
 	/// </summary>
 	inline constexpr GLint MaskSamplerSlot = 4;
 
-	inline constexpr GLint UserSamplerSlot = 5; // for custom user texture input
+	inline constexpr GLint HistorySamplerSlot = 5; //!< the effect output of its previous draw (historySampler)
+
+	inline constexpr GLint UserSamplerSlot = 6; // for custom user texture input
 };
 
 // evaluate the property scheme, read property values and store them into effect shader property value storage
@@ -89,6 +91,8 @@ public:
 	virtual bool IsLinearDepthSamplerUsed() const;
 
 	virtual bool IsMaskSamplerUsed() const;
+	// does shader read its own output of the previous draw (historySampler), it requests a history buffer
+	virtual bool IsHistorySamplerUsed() const;
 	virtual bool IsWorldNormalSamplerUsed() const;
 
 	/// load and initialize shader from a specified location, vname and fname are computed absolute path

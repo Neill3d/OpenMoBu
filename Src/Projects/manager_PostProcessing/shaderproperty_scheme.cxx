@@ -94,7 +94,7 @@ namespace _ShaderPropertySchemeInternal
 		{ "projection", GL_FLOAT_MAT4 }, //!< current camera projection matrix
 		{ "modelViewProj", GL_FLOAT_MAT4 }, //!< current camera modelview-projection matrix
 		{ "invModelViewProj", GL_FLOAT_MAT4 },
-		{ "prevModelViewProj", GL_FLOAT_MAT4 },
+		{ "prevFrameModelViewProj", GL_FLOAT_MAT4 }, //!< the camera one animation frame back (motion vectors)
 
 		{ "zNear", GL_FLOAT }, //!< camera near plane
 		{ "zFar", GL_FLOAT },	//!< camera far plane
@@ -108,7 +108,13 @@ namespace _ShaderPropertySchemeInternal
 
 		{ "iPass", GL_INT }, //!< an index of the current pass
 		{ "iPassCount", GL_INT }, //!< number of passes of the effect
-		{ "iLocalTime", GL_FLOAT } //!< playback (timeline) time in seconds
+		{ "iLocalTime", GL_FLOAT }, //!< playback (timeline) time in seconds
+		{ "iFrameDuration", GL_FLOAT }, //!< duration of one animation frame in seconds
+
+		{ "historySampler", GL_SAMPLER_2D }, //!< the effect output of its previous draw (requests a history)
+		{ "historyValid", GL_FLOAT }, //!< 1 when the history can be used
+		{ "historyModelViewProj", GL_FLOAT_MAT4 }, //!< the camera the history was drawn with
+		{ "historyLocalTime", GL_FLOAT } //!< playback time of the history
 	};
 
 	static_assert(std::size(gSystemUniforms) == static_cast<size_t>(ShaderSystemUniform::COUNT),

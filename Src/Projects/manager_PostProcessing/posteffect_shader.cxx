@@ -1145,9 +1145,33 @@ void PostEffectBufferShader::BindSystemUniforms(const PostEffectRenderContext& r
 	{
 		glProgramUniformMatrix4fv(programId, loc, 1, GL_FALSE, effectContext->GetInvModelViewProjMatrixF());
 	}
-	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::PREV_MODELVIEWPROJ); loc >= 0)
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::PREV_FRAME_MODELVIEWPROJ); loc >= 0)
 	{
-		glProgramUniformMatrix4fv(programId, loc, 1, GL_FALSE, effectContext->GetPrevModelViewProjMatrixF());
+		glProgramUniformMatrix4fv(programId, loc, 1, GL_FALSE, effectContext->GetPrevFrameModelViewProjMatrixF());
+	}
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::iFRAME_DURATION); loc >= 0)
+	{
+		glProgramUniform1f(programId, loc, static_cast<float>(effectContext->GetFrameDuration()));
+	}
+
+	// history of the effect output
+	// TODO: the history buffer is not implemented yet, a shader gets "no history" values:
+	//  historyValid is 0, the history matrix and time are the current ones
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::HISTORY_SAMPLER_2D); loc >= 0)
+	{
+		glProgramUniform1i(programId, loc, CommonEffect::HistorySamplerSlot);
+	}
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::HISTORY_VALID); loc >= 0)
+	{
+		glProgramUniform1f(programId, loc, 0.0f);
+	}
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::HISTORY_MODELVIEWPROJ); loc >= 0)
+	{
+		glProgramUniformMatrix4fv(programId, loc, 1, GL_FALSE, effectContext->GetModelViewProjMatrixF());
+	}
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::HISTORY_LOCAL_TIME); loc >= 0)
+	{
+		glProgramUniform1f(programId, loc, static_cast<float>(effectContext->GetLocalTime()));
 	}
 	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::ZNEAR); loc >= 0)
 	{
@@ -1227,6 +1251,10 @@ bool PostEffectBufferShader::IsLinearDepthSamplerUsed() const
 bool PostEffectBufferShader::IsMaskSamplerUsed() const
 {
 	return GetEvalPropertySchemePtr()->GetSystemUniformLoc(ShaderSystemUniform::INPUT_MASK_SAMPLER_2D) >= 0;
+}
+bool PostEffectBufferShader::IsHistorySamplerUsed() const
+{
+	return GetEvalPropertySchemePtr()->GetSystemUniformLoc(ShaderSystemUniform::HISTORY_SAMPLER_2D) >= 0;
 }
 bool PostEffectBufferShader::IsWorldNormalSamplerUsed() const
 {

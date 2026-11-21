@@ -38,7 +38,7 @@ uniform float	zNear;
 uniform float	zFar;
 
 uniform mat4 invModelViewProj;	// clip space -> world space of the current frame
-uniform mat4 prevModelViewProj; 	// world space -> clip space of the camera one animation frame back
+uniform mat4 prevFrameModelViewProj; 	// world space -> clip space of the camera one animation frame back
 
 // a blur longer than that (in texture coordinates) is a jump rather than a motion
 const float MAX_BLUR_LENGTH = 0.1;
@@ -72,7 +72,7 @@ vec2 PointMotion(vec2 uv, out float depth)
 	worldPos /= worldPos.w;
 
 	// where the same world position was on the screen one frame back
-	vec4 previousPos = prevModelViewProj * worldPos;
+	vec4 previousPos = prevFrameModelViewProj * worldPos;
 	if (previousPos.w <= 0.0)
 		return vec2(0.0);
 

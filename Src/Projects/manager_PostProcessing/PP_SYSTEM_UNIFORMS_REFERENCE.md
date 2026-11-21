@@ -60,6 +60,9 @@ So you write only `void mainImage(out vec4 fragColor, in vec2 fragCoord)` and us
 | `linearDepthSampler` | 2 | Linear depth: positive camera-space distance in scene units (`.r`). | Produced only when an effect in the chain uses it. It can be half resolution. |
 | `normalSampler` | 3 | World-space normals. | **Not produced yet**, so don't rely on it. |
 | `maskSampler` | 4 | The mask channel selected for the effect; the mask value is in `.r`. | Use it together with `useMasking`. |
+| `historySampler` | 5 | The effect's own output of its previous draw. | **Not produced yet**: `historyValid` is always 0. The names `historyValid`, `historyModelViewProj` and `historyLocalTime` are reserved for it. |
+
+Texture properties of the shader (`sampler2D` user properties) are bound from slot 6 on.
 
 In the **Texture User Effect** there is no scene render pass, so `depthSampler`, `linearDepthSampler`, `normalSampler` and `maskSampler` aren't available. The texture reports them as unsupported.
 
@@ -117,6 +120,7 @@ These describe the **render target** of the effect. That is smaller than the vie
 |---|---|---|
 | `iTime` | `float` | System time in seconds. In the effects chain it counts from the moment the post-processing context started; in the Texture User Effect it is MotionBuilder's system time. **Not** the timeline time: it keeps running when playback is stopped. |
 | `iLocalTime` | `float` | Playback (timeline) time in seconds. It stops when playback stops, follows scrubbing, and in a file render it is the time of the rendered frame. Use it for animation that must be repeatable. |
+| `iFrameDuration` | `float` | Length of one animation frame at the scene frame rate, in seconds (for example `1/30`). `prevFrameModelViewProj` is this much time back. |
 | `iDate` | `vec4` | Local date and time: `(year, month 1..12, day 1..31, seconds since midnight)`. |
 
 ---
@@ -167,7 +171,7 @@ All values are for the camera of the processed view, evaluated for the current f
 | `projection` | `mat4` | Camera projection matrix. |
 | `modelViewProj` | `mat4` | `projection * modelView`. |
 | `invModelViewProj` | `mat4` | Inverse of `modelViewProj` (clip space → world space). |
-| `prevModelViewProj` | `mat4` | `modelViewProj` of the camera one animation frame earlier, for motion vectors. In real-time playback the viewer draws at its own rate, so the matrix is interpolated between the drawn frames around that time; the motion always covers one frame, however often the viewer draws. It equals `modelViewProj` (no motion) on the first frame, after a camera switch, and when time jumps (more than 3 frames forward, or any step back), and covers less than a frame during the first frame after that. A redraw of the same time keeps it. |
+| `prevFrameModelViewProj` | `mat4` | `modelViewProj` of the camera one animation frame earlier, for motion vectors. It replaces `prevModelViewProj` of beta_22; a shader with the old name gets a warning in Status and no value. In real-time playback the viewer draws at its own rate, so the matrix is interpolated between the drawn frames around that time; the motion always covers one frame, however often the viewer draws. It equals `modelViewProj` (no motion) on the first frame, after a camera switch, and when time jumps (more than 3 frames forward, or any step back), and covers less than a frame during the first frame after that. A redraw of the same time keeps it. |
 | `zNear` | `float` | Camera **Near Plane** distance, in scene units. |
 | `zFar` | `float` | Camera **Far Plane** distance, in scene units. |
 | `cameraIsOrtho` | `float` | 1 for an orthogonal camera, 0 for a perspective one. |

@@ -521,8 +521,31 @@ void PostEffectBuffers::ReleaseFramebuffer(uint32_t nameKey, bool doRemoveImmedi
 	}
 }
 
+EffectHistory* PostEffectBuffers::RequestHistory(uint32_t nameKey, int width, int height, EEffectBufferFormat format)
+{
+	HistoryEntry& entry = historyPool[nameKey];
+
+	// NOTE: a new history has no content, so a resize or a format change makes the history invalid for one draw
+	if (!entry.history || !entry.history->IsCompatible(width, height, format))
+	{
+		entry.history = std::make_unique<EffectHistory>(width, height, format);
+	}
+
+	entry.MarkUsed();
+	return entry.history->IsOk() ? entry.history.get() : nullptr;
+}
+
 void PostEffectBuffers::OnFrameRendered() 
 {
+	++mFrameIndex;
+
+	for (auto it = begin(historyPool); it != end(historyPool); )
+	{
+		// NOTE: an effect that doesn't read its history any more (switched off, a shader without historySampler)
+		//  releases it after N frames, a new history starts without content then
+		it = (it->second.ReadyToErase()) ? historyPool.erase(it) : std::next(it);
+	}
+
 	for (auto it = begin(framebufferPool); it != end(framebufferPool); )
 	{
 		const FramebufferEntry& entry = it->second;
@@ -542,4 +565,5 @@ void PostEffectBuffers::OnFrameRendered()
 void PostEffectBuffers::OnContextChanged() {
 	// clear all framebuffers
 	framebufferPool.clear();
+	historyPool.clear();
 }

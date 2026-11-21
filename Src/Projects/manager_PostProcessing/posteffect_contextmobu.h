@@ -96,7 +96,7 @@ private:
 	// NOTE: this class is already thread-safe, call shaderPropertyStorage.CommitWrite(0);
 	ShaderPropertyStorage shaderPropertyStorage; //!< storage for shader properties
 
-	// render thread, modelview-projection matrices of the rendered frames for the prevModelViewProj system uniform
+	// render thread, modelview-projection matrices of the rendered frames for the prevFrameModelViewProj system uniform
 	struct RenderMotionState
 	{
 		static constexpr double MAX_FRAME_STEP{ 3.0 }; //!< in frames, a longer step forward is a jump, real-time playback could drop a few frames
@@ -112,7 +112,7 @@ private:
 		//! rendered frames from the oldest to the current one, they cover one animation frame back from the current time
 		std::vector<Sample> samples;
 
-		float prevModelViewProj[16]{ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }; //!< the camera one animation frame back, for the shaders
+		float prevFrameModelViewProj[16]{ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }; //!< the camera one animation frame back, for the shaders
 	};
 
 	RenderMotionState mRenderMotion;

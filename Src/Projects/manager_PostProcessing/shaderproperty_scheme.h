@@ -60,7 +60,7 @@ enum class ShaderSystemUniform : uint8_t
 	MODELVIEWPROJ,	//!< current camera modelview-projection matrix
 
 	INV_MODELVIEWPROJ, // inverse of modelview-projection matrix
-	PREV_MODELVIEWPROJ, // modelview-projection matrix from a previous frame
+	PREV_FRAME_MODELVIEWPROJ, //!< modelview-projection matrix of the camera one animation frame back (motion vectors)
 
 	ZNEAR, //!< camera near plane
 	ZFAR,	//!< camera far plane
@@ -75,6 +75,12 @@ enum class ShaderSystemUniform : uint8_t
 	iPASS,			//!< int, an index of the current pass [0; iPassCount)
 	iPASS_COUNT,	//!< int, number of passes of the effect
 	iLOCAL_TIME,	//!< float, playback (timeline) time in seconds
+	iFRAME_DURATION, //!< float, duration of one animation frame of the scene frame rate in seconds
+
+	HISTORY_SAMPLER_2D,		//!< sampler2D, the effect output of its previous draw at the same site (requests a history)
+	HISTORY_VALID,			//!< float [0; 1], 1 when the history can be used
+	HISTORY_MODELVIEWPROJ,	//!< mat4, modelview-projection matrix of the camera the history was drawn with
+	HISTORY_LOCAL_TIME,		//!< float, playback time of the history in seconds
 
 	COUNT
 };

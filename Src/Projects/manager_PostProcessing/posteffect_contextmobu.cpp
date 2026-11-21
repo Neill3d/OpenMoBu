@@ -10,11 +10,6 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 #include "posteffect_contextmobu.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <share.h>
-#include <cstdlib>
-#include <cstring>
-#include <cmath>
 #include <limits>
 #include <ctime>
 
@@ -189,50 +184,14 @@ bool PostEffectContextMoBu::Render(FBEvaluateInfo* pEvaluateInfoIn, PostEffectBu
 		cache);
 
 	UpdateRenderMotion(cache);
-	proxy.SetPrevModelViewProjMatrixF(mRenderMotion.prevModelViewProj);
+	proxy.SetPrevFrameModelViewProjMatrixF(mRenderMotion.prevFrameModelViewProj);
 
 	return effectChain.Render(buffers, time, &proxy);
 }
 
-namespace _PostEffectContextMoBuInternal
-{
-	// DIAGNOSTIC: a log of every rendered frame of the motion (prevModelViewProj) into a csv file,
-	//  the file is rewritten on every MotionBuilder start, nothing is logged when the folder doesn't exist
-	constexpr const char* MOTION_LOG_PATH = "H:\\Temp\\pp_motion_log.csv";
-
-	FILE* GetMotionLog()
-	{
-		static FILE* file = []() -> FILE* {
-			// NOTE: a shared write, the log can be read while MotionBuilder is running
-			FILE* f = _fsopen(MOTION_LOG_PATH, "w", _SH_DENYNO);
-			if (f)
-			{
-				fprintf(f, "context,sysTime,localTime,localFrame,frameDuration,event,timeStep,samples,"
-					"sampleA,sampleB,lerp,camX,camY,camZ,motionToLast,motionToPrev,modelViewDiffSdk,modelViewProjDiffSdk\n");
-			}
-			return f;
-		}();
-		return file;
-	}
-
-	// a sum of absolute differences of two matrices
-	float MatrixDifference(const float* a, const float* b)
-	{
-		float sum = 0.0f;
-		for (int i = 0; i < 16; ++i)
-			sum += std::abs(a[i] - b[i]);
-		return sum;
-	}
-};
-
 void PostEffectContextMoBu::UpdateRenderMotion(const PostEffectContextProxy::Cache& cache)
 {
-	const char* logEvent = "next";
-	double logTimeStep = 0.0;
-	float logMotionToLast = 0.0f;
-	float logLerp = -1.0f;
-
-	// NOTE: prevModelViewProj is the camera one animation frame before the current time. The real-time playback
+	// NOTE: prevFrameModelViewProj is the camera one animation frame before the current time. The real-time playback
 	//  draws the viewer at its own rate (several draws per animation frame, or dropped frames), so the matrix
 	//  is interpolated between the rendered frames around that time. A motion over a fixed time is stable,
 	//  a motion between two draws close in time would be amplified with all its noise.
@@ -253,52 +212,20 @@ void PostEffectContextMoBu::UpdateRenderMotion(const PostEffectContextProxy::Cac
 	if (isSameCamera)
 	{
 		const RenderMotionState::Sample& last = samples.back();
-		logMotionToLast = _PostEffectContextMoBuInternal::MatrixDifference(current, last.modelViewProj);
-		logTimeStep = localTime - last.localTime;
 		if (last.localTime == localTime)
 		{
 			if (std::equal(current, current + 16, last.modelViewProj))
 			{
-				logEvent = "same";
+				return; // the same frame is drawn again
 			}
-			else
-			{
-				isReset = true; // the camera is moved without a playback
-				logEvent = "reset_same_time_moved";
-			}
+			isReset = true; // the camera is moved without a playback
 		}
 		else
 		{
 			// NOTE: a small tolerance, a time of a frame is not exact in seconds
 			const double timeStep = localTime - last.localTime;
 			isReset = timeStep < 0.0 || timeStep > frameDuration * (RenderMotionState::MAX_FRAME_STEP + 0.01);
-			if (isReset)
-				logEvent = (timeStep < 0.0) ? "reset_back" : "reset_jump";
 		}
-	}
-	else
-	{
-		logEvent = "reset_camera";
-	}
-
-	auto logFrame = [&]() {
-		if (FILE* log = _PostEffectContextMoBuInternal::GetMotionLog())
-		{
-			fprintf(log, "%p,%.6f,%.6f,%d,%.6f,%s,%.6f,%d,%.6f,%.6f,%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,%.6f,%.6f\n",
-				(void*)this, cache.parameters.sysTime, localTime, cache.parameters.localFrame, frameDuration, logEvent, logTimeStep,
-				static_cast<int>(samples.size()),
-				samples.empty() ? 0.0 : samples[0].localTime, samples.size() > 1 ? samples[1].localTime : 0.0, logLerp,
-				cache.cameraPositionF[0], cache.cameraPositionF[1], cache.cameraPositionF[2],
-				logMotionToLast, _PostEffectContextMoBuInternal::MatrixDifference(current, state.prevModelViewProj),
-				cache.diagModelViewDiff, cache.diagModelViewProjDiff);
-			fflush(log);
-		}
-	};
-
-	if (std::strcmp(logEvent, "same") == 0)
-	{
-		logFrame();
-		return; // the same frame is drawn again
 	}
 
 	if (isReset)
@@ -325,8 +252,7 @@ void PostEffectContextMoBu::UpdateRenderMotion(const PostEffectContextProxy::Cac
 
 	if (samples.size() < 2)
 	{
-		std::copy(current, current + 16, state.prevModelViewProj);
-		logFrame();
+		std::copy(current, current + 16, state.prevFrameModelViewProj);
 		return;
 	}
 
@@ -338,19 +264,16 @@ void PostEffectContextMoBu::UpdateRenderMotion(const PostEffectContextProxy::Cac
 		// the target time is between the two oldest samples
 		const double span = b.localTime - a.localTime;
 		const float t = (span > 0.0) ? static_cast<float>((targetTime - a.localTime) / span) : 1.0f;
-		logLerp = t;
 		for (int i = 0; i < 16; ++i)
 		{
-			state.prevModelViewProj[i] = a.modelViewProj[i] + (b.modelViewProj[i] - a.modelViewProj[i]) * t;
+			state.prevFrameModelViewProj[i] = a.modelViewProj[i] + (b.modelViewProj[i] - a.modelViewProj[i]) * t;
 		}
 	}
 	else
 	{
 		// the motion has started less than a frame ago, the oldest sample is the best we have (a shorter motion, no extrapolation)
-		std::copy(a.modelViewProj, a.modelViewProj + 16, state.prevModelViewProj);
+		std::copy(a.modelViewProj, a.modelViewProj + 16, state.prevFrameModelViewProj);
 	}
-
-	logFrame();
 }
 
 
@@ -385,24 +308,14 @@ void PostEffectContextMoBu::PrepareCache(PostEffectContextProxy::Cache& cacheOut
 		cacheOut.cameraPositionF[i] = static_cast<float>(cacheOut.cameraPosition[i]);
 
 	// NOTE: during the playback GetCameraMatrix (model-view, model-view-projection) can return the matrix of
-	//  an earlier evaluation, while the camera transform is evaluated for this frame. A motion between such frames
-	//  is uneven, the model-view matrix is built from the evaluated camera transform instead
-	FBMatrix sdkModelView, sdkModelViewProj;
-	camera->GetCameraMatrix(sdkModelView, FBCameraMatrixType::kFBModelView, pEvaluateInfoIn);
-	camera->GetCameraMatrix(sdkModelViewProj, FBCameraMatrixType::kFBModelViewProj, pEvaluateInfoIn);
+	//  an earlier evaluation (on ~3% of the draws), while the camera transform is evaluated for this frame.
+	//  A motion between such frames is uneven, the model-view matrix is built from the evaluated camera transform
+	//  instead. It matches GetCameraMatrix on the other draws
 	camera->GetCameraMatrix(cacheOut.projection, FBCameraMatrixType::kFBProjection, pEvaluateInfoIn);
 
 	ComputeModelView(cacheOut.modelView, camera, cacheOut.cameraPosition, pEvaluateInfoIn);
 	FBMatrixMult(cacheOut.modelViewProj, cacheOut.projection, cacheOut.modelView);
 	FBMatrixInverse(cacheOut.invModelViewProj, cacheOut.modelViewProj);
-
-	cacheOut.diagModelViewDiff = 0.0f;
-	cacheOut.diagModelViewProjDiff = 0.0f;
-	for (int i = 0; i < 16; ++i)
-	{
-		cacheOut.diagModelViewDiff += static_cast<float>(std::abs(cacheOut.modelView[i] - sdkModelView[i]));
-		cacheOut.diagModelViewProjDiff += static_cast<float>(std::abs(cacheOut.modelViewProj[i] - sdkModelViewProj[i]));
-	}
 
 	for (int i = 0; i < 16; ++i)
 	{
@@ -411,7 +324,7 @@ void PostEffectContextMoBu::PrepareCache(PostEffectContextProxy::Cache& cacheOut
 		cacheOut.modelViewProjF[i] = static_cast<float>(cacheOut.modelViewProj[i]);
 		cacheOut.invModelViewProjF[i] = static_cast<float>(cacheOut.invModelViewProj[i]);
 		// NOTE: no motion during the evaluation, see UpdateRenderMotion for the rendered frames
-		cacheOut.prevModelViewProjF[i] = cacheOut.modelViewProjF[i];
+		cacheOut.prevFrameModelViewProjF[i] = cacheOut.modelViewProjF[i];
 	}
 
 	ComputeCameraLens(cacheOut.cameraLens, camera, cacheOut.modelView, cacheOut.projection,

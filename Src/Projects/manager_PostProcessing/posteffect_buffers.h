@@ -15,6 +15,7 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 
 #include "graphics_framebuffer.h"
 #include "postprocessing_helper.h"
+#include "posteffect_history.h"
 
 #include "glslShaderProgram.h"
 #include "Framebuffer.h"
@@ -172,6 +173,16 @@ public:
 
 	void OnContextChanged() override;
 
+	//
+	// history of effect outputs (historySampler)
+
+	// a history of an effect at one site, it's made again (without content) when the size or the format changes
+	// @param nameKey is a hashed value of a site name
+	EffectHistory* RequestHistory(uint32_t nameKey, int width, int height, EEffectBufferFormat format);
+
+	// index of the frame that is rendered now, it increments in OnFrameRendered
+	[[nodiscard]] uint64_t GetFrameIndex() const noexcept { return mFrameIndex; }
+
 private:
 
 	struct FramebufferEntry {
@@ -195,6 +206,19 @@ private:
 
 	// use xxhash32 for a key
 	std::unordered_map<uint32_t, FramebufferEntry> framebufferPool;
+
+	struct HistoryEntry {
+		std::unique_ptr<EffectHistory> history;
+		mutable int lazyEraseCounter{ 15 };
+
+		void MarkUsed() { lazyEraseCounter = 15; }
+		bool ReadyToErase() const { --lazyEraseCounter; return lazyEraseCounter <= 0; }
+	};
+
+	// use xxhash32 of a site name for a key
+	std::unordered_map<uint32_t, HistoryEntry> historyPool;
+
+	uint64_t mFrameIndex{ 0 };
 	
 	//std::string GenerateKey(const std::string& name, int width, int height, int flags, int numAttachments) {
 	//	return name + "(" + std::to_string(flags) + "):" + std::to_string(numAttachments) + "x" + std::to_string(width) + "x" + std::to_string(height);

@@ -52,7 +52,7 @@ bool EffectShaderMotionBlur::OnCollectUI(PostEffectContextProxy* effectContext, 
 	if (!effectContext->GetCamera() || !data)
 		return false;
 
-	// NOTE: the motion comes from prevModelViewProj, the camera one animation frame back
+	// NOTE: the motion comes from prevFrameModelViewProj, the camera one animation frame back
 	ShaderPropertyWriter writer(this, effectContext);
 	const EMotionBlurDirection direction = data->MotionBlurDirection;
 	const float shutterOffset = (direction == eMotionBlurBothWays) ? -0.5f : 0.0f;
