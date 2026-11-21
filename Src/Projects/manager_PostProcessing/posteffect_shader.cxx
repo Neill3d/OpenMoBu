@@ -274,9 +274,21 @@ void PostEffectBufferShader::SetCurrentVariation(const int index)
 	const GLSLShaderProgram* shader = GetVariationShaderPtr(index);
 	mCurrentVariation = (shader && shader->IsValid()) ? index : 0;
 }
+namespace _PostEffectShaderInternal
+{
+	// a unique value of every shader load of any effect, see mLoadGeneration
+	std::atomic<uint32_t> gLoadCounter{ 0 };
+
+	uint32_t NextLoadGeneration()
+	{
+		return gLoadCounter.fetch_add(1, std::memory_order_acq_rel) + 1;
+	}
+};
+
 void PostEffectBufferShader::FreeShaders()
 {
 	mVariations.clear();
+	mLoadGeneration.store(_PostEffectShaderInternal::NextLoadGeneration(), std::memory_order_release);
 }
 
 void PostEffectBufferShader::SetNumberOfVariationSlots(const int count)
@@ -296,6 +308,7 @@ void PostEffectBufferShader::ResetVariation(const int variationIndex)
 	}
 	mVariations[variationIndex].reset();
 	bIsNeedToUpdatePropertyScheme = true;
+	mLoadGeneration.store(_PostEffectShaderInternal::NextLoadGeneration(), std::memory_order_release);
 }
 
 
@@ -334,6 +347,7 @@ bool PostEffectBufferShader::Load(const int variationIndex, const std::filesyste
 	mVariations[variationIndex].swap(shader);
 
 	bIsNeedToUpdatePropertyScheme = true;
+	mLoadGeneration.store(_PostEffectShaderInternal::NextLoadGeneration(), std::memory_order_release);
 	SetActive(true);
 	return true;
 }
@@ -777,7 +791,10 @@ void PostEffectBufferShader::PreRender(PostEffectRenderContext& renderContext, P
 		}
 
 		// bind sampler from another rendered buffer shader
-		const std::string bufferName = std::string(GetName()) + "_" + std::string(userObject->LongName);
+		// NOTE: the pool doesn't compare formats, a format is a part of the name
+		const EEffectBufferFormat sourceFormat = bufferShader->GetEffectBufferFormat();
+		const std::string bufferName = std::string(GetName()) + "_" + std::string(userObject->LongName)
+			+ GetBufferFormatNameSuffix(sourceFormat);
 		const uint32_t bufferNameKey = xxhash32(bufferName);
 
 		int effectW = renderContext.width;
@@ -786,7 +803,10 @@ void PostEffectBufferShader::PreRender(PostEffectRenderContext& renderContext, P
 
 		PostEffectBuffers* buffers = renderContext.buffers;
 		constexpr bool autoResize = false;
-		FrameBuffer* buffer = buffers->RequestFramebuffer(bufferNameKey, effectW, effectH, PostEffectBuffers::GetFlagsForSingleColorBuffer(), 1, autoResize);
+		FrameBuffer* buffer = buffers->RequestFramebuffer(bufferNameKey, effectW, effectH, PostEffectBuffers::GetFlagsForSingleColorBuffer(), 1, autoResize,
+			[sourceFormat](FrameBuffer* framebuffer) {
+				SetFramebufferColorFormat(framebuffer, 1, sourceFormat);
+			});
 
 		// NOTE: a separate name, the source effect renders into its own buffer with its own size
 		PostEffectRenderContext sourceContext(renderContext);
@@ -796,6 +816,8 @@ void PostEffectBufferShader::PreRender(PostEffectRenderContext& renderContext, P
 		sourceContext.targetFramebuffer = buffer;
 		sourceContext.colorAttachment = 0;
 		sourceContext.ClearOverrideUniforms();
+		// a source effect has its own history for every effect that reads it
+		sourceContext.historySiteKey = xxhash32(bufferName + "_history");
 
 		bufferShader->Render(sourceContext, effectContext);
 		
@@ -897,6 +919,12 @@ void PostEffectBufferShader::Render(PostEffectRenderContext& renderContext, Post
 	// system uniforms, properties uniforms, could trigger other effects to render
 	BindSystemUniforms(renderContext, effectContext);
 
+	// the output of the previous draw at this site (historySampler), the final pass writes the current one
+	const uint64_t frameIndex = (buffers) ? buffers->GetFrameIndex() : 0;
+	EffectHistory* history = RequestHistory(renderContext);
+	const EffectHistoryKeys historyKeys = MakeHistoryKeys(effectContext);
+	BindHistory(history, frameIndex, historyKeys, effectContext);
+
 	if (GetNumberOfPasses() == 1)
 	{
 		constexpr int passIndex{ 0 };
@@ -910,19 +938,24 @@ void PostEffectBufferShader::Render(PostEffectRenderContext& renderContext, Post
 
 		// last one goes into dst buffer
 		const int finalPassIndex = GetNumberOfPasses() - 1;
-		RenderPass(finalPassIndex, renderContextPass, effectContext);
+		RenderFinalPass(finalPassIndex, renderContextPass, effectContext, history, frameIndex, historyKeys);
 	}
 	else
 	{
 		const int finalPassIndex = GetNumberOfPasses() - 1;
 
-		// bind sampler from another rendered buffer shader
-		const std::string bufferName = std::string(GetName()) + "_passes";
+		// intermediate passes go into a buffer of the effect format
+		// NOTE: the pool doesn't compare formats, a format is a part of the name
+		const EEffectBufferFormat passesFormat = GetBufferFormat();
+		const std::string bufferName = std::string(GetName()) + "_passes" + GetBufferFormatNameSuffix(passesFormat);
 		const uint32_t bufferNameKey = xxhash32(bufferName);
 
 		constexpr int numberOfColorAttachments = 2;
 		constexpr bool autoResize = false;
-		FrameBuffer* buffer = buffers->RequestFramebuffer(bufferNameKey, renderContext.width, renderContext.height, PostEffectBuffers::GetFlagsForSingleColorBuffer(), numberOfColorAttachments, autoResize);
+		FrameBuffer* buffer = buffers->RequestFramebuffer(bufferNameKey, renderContext.width, renderContext.height, PostEffectBuffers::GetFlagsForSingleColorBuffer(), numberOfColorAttachments, autoResize,
+			[passesFormat, numberOfColorAttachments](FrameBuffer* framebuffer) {
+				SetFramebufferColorFormat(framebuffer, numberOfColorAttachments, passesFormat);
+			});
 		PingPongData pingPongData;
 		FramebufferPingPongHelper pingPongHelper(*buffer, pingPongData);
 		GLuint srcTextureId = renderContext.srcTextureId;
@@ -962,12 +995,131 @@ void PostEffectBufferShader::Render(PostEffectRenderContext& renderContext, Post
 		TryUseGlobalMasking(effectContext);
 		OnUniformsUploaded(finalPassIndex);
 
-		RenderPass(finalPassIndex, renderContextPass, effectContext);
+		RenderFinalPass(finalPassIndex, renderContextPass, effectContext, history, frameIndex, historyKeys);
 	}
 
 	UnBind();
 
+	if (history)
+	{
+		glActiveTexture(GL_TEXTURE0 + CommonEffect::HistorySamplerSlot);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glActiveTexture(GL_TEXTURE0);
+	}
+
 	OnRenderEnd(renderContext, effectContext);
+}
+
+EffectHistory* PostEffectBufferShader::RequestHistory(const PostEffectRenderContext& renderContext) const
+{
+	// NOTE: a history exists only for a shader (a variation) that reads historySampler,
+	//  an unused sampler is stripped by the compiler and has no location
+	if (!renderContext.isHistoryAllowed || !renderContext.buffers
+		|| GetSystemUniformLoc(ShaderSystemUniform::HISTORY_SAMPLER_2D) < 0)
+	{
+		return nullptr;
+	}
+
+	const uint32_t siteKey = (renderContext.historySiteKey != 0)
+		? renderContext.historySiteKey
+		: xxhash32(std::string(GetName()) + "_history");
+
+	return renderContext.buffers->RequestHistory(siteKey, renderContext.width, renderContext.height, GetBufferFormat());
+}
+
+EffectHistoryKeys PostEffectBufferShader::MakeHistoryKeys(const PostEffectContextProxy* effectContext) const
+{
+	EffectHistoryKeys keys;
+	if (effectContext)
+	{
+		keys.camera = effectContext->GetCamera();
+		keys.postProcessData = effectContext->GetPostProcessData();
+		keys.renderSession = effectContext->GetRenderSession();
+	}
+	keys.sceneGeneration = SceneGeneration::Current();
+	keys.shaderGeneration = mLoadGeneration.load(std::memory_order_acquire);
+	keys.variation = GetCurrentVariation();
+	return keys;
+}
+
+void PostEffectBufferShader::BindHistory(const EffectHistory* history, uint64_t frameIndex, const EffectHistoryKeys& keys,
+	const PostEffectContextProxy* effectContext) const
+{
+	// NOTE: without a history the "no history" values are uploaded in BindSystemUniforms
+	if (!history || !effectContext || !GetShaderPtr())
+		return;
+
+	const GLuint programId = GetShaderPtr()->GetProgramObj();
+	const EffectHistoryRecord& record = history->GetPreviousRecord(frameIndex);
+
+	const EHistoryState state = EffectHistoryValidity::Check(record.hasContent, record.keys, record.localTime,
+		keys, effectContext->GetLocalTime(), effectContext->GetFrameDuration());
+	const bool isValid = (state == EHistoryState::Valid);
+
+	glActiveTexture(GL_TEXTURE0 + CommonEffect::HistorySamplerSlot);
+	glBindTexture(GL_TEXTURE_2D, history->GetPreviousTexture(frameIndex));
+	glActiveTexture(GL_TEXTURE0);
+
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::HISTORY_VALID); loc >= 0)
+	{
+		glProgramUniform1f(programId, loc, isValid ? 1.0f : 0.0f);
+	}
+	if (!isValid)
+		return;
+
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::HISTORY_MODELVIEWPROJ); loc >= 0)
+	{
+		glProgramUniformMatrix4fv(programId, loc, 1, GL_FALSE, record.modelViewProj);
+	}
+	if (const GLint loc = GetSystemUniformLoc(ShaderSystemUniform::HISTORY_LOCAL_TIME); loc >= 0)
+	{
+		glProgramUniform1f(programId, loc, static_cast<float>(record.localTime));
+	}
+}
+
+void PostEffectBufferShader::RenderFinalPass(int passIndex, PostEffectRenderContext& renderContext, PostEffectContextProxy* effectContext,
+	EffectHistory* history, uint64_t frameIndex, const EffectHistoryKeys& keys)
+{
+	// NOTE: a site drawn again in the same frame reads the previous output from the other attachment,
+	//  it must not write into it, the draw goes straight into the target then
+	if (!history || history->IsWrittenInFrame(frameIndex) || !renderContext.targetFramebuffer)
+	{
+		RenderPass(passIndex, renderContext, effectContext);
+		return;
+	}
+
+	FrameBuffer* historyBuffer = history->GetFramebuffer();
+	const int writeAttachment = history->GetWriteAttachment();
+
+	PostEffectRenderContext historyContext = renderContext;
+	historyContext.targetFramebuffer = historyBuffer;
+	historyContext.colorAttachment = writeAttachment;
+	// NOTE: mipmaps are needed in the target only, they are made after the copy
+	historyContext.generateMips = false;
+
+	RenderPass(passIndex, historyContext, effectContext);
+
+	// the history keeps its own precision, the target could be an RGBA8 buffer of the effects chain
+	BlitFBOToFBOCustomAttachment(historyBuffer->GetFrameBuffer(), history->GetWidth(), history->GetHeight(), writeAttachment,
+		renderContext.targetFramebuffer->GetFrameBuffer(), renderContext.width, renderContext.height, renderContext.colorAttachment);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+	if (renderContext.generateMips)
+	{
+		glBindTexture(GL_TEXTURE_2D, renderContext.targetFramebuffer->GetColorObject(renderContext.colorAttachment));
+		glGenerateMipmap(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, 0);
+	}
+
+	EffectHistoryRecord record;
+	record.keys = keys;
+	if (effectContext)
+	{
+		record.localTime = effectContext->GetLocalTime();
+		const float* modelViewProj = effectContext->GetModelViewProjMatrixF();
+		std::copy(modelViewProj, modelViewProj + 16, record.modelViewProj);
+	}
+	history->CommitWrite(frameIndex, record);
 }
 
 bool PostEffectBufferShader::Bind()

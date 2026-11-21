@@ -59,6 +59,12 @@ const char* FBPropertyBaseEnum<EEffectResolution>::mStrings[] = {
 	0
 };
 
+const char* FBPropertyBaseEnum<EEffectBufferFormatProperty>::mStrings[] = {
+	"RGBA8",
+	"RGBA16F",
+	0
+};
+
 /************************************************
  *  Constructor.
  ************************************************/
@@ -130,6 +136,7 @@ bool EffectShaderUserObject::FBCreate()
 	FBPropertyPublish(this, Active, "Active", nullptr, nullptr);
 	
 	FBPropertyPublish(this, Resolution, "Resolution", nullptr, nullptr);
+	FBPropertyPublish(this, BufferFormat, "Buffer Format", nullptr, nullptr);
 
 	//FBPropertyPublish(this, RenderToTexture, "Render To Texture", nullptr, nullptr);
 	FBPropertyPublish(this, OutputVideo, "Output Video", nullptr, nullptr);
@@ -171,6 +178,7 @@ bool EffectShaderUserObject::FBCreate()
 	FBPropertyPublish(this, MaskingChannel, "Masking Channel", nullptr, nullptr);
 
 	Resolution = eEffectResolutionOriginal;
+	BufferFormat = eEffectBufferFormatRGBA8;
 
 	VertexFile = UserBufferShader::DEFAULT_VERTEX_SHADER_FILE;
 	FragmentFile = UserBufferShader::DEFAULT_FRAGMENT_SHADER_FILE;
@@ -1333,6 +1341,16 @@ bool UserBufferShader::OnCollectUI(PostEffectContextProxy* effectContext, int ma
 {
 	// NOTE: system uniforms are uploaded in the render thread, see PostEffectBufferShader::Render
 	return true;
+}
+
+EEffectBufferFormat UserBufferShader::GetBufferFormat() const
+{
+	// NOTE: read in the render thread, like Resolution (see RecalculateWidthAndHeight)
+	if (!mUserObject)
+		return EEffectBufferFormat::RGBA8;
+
+	const EEffectBufferFormatProperty format = mUserObject->BufferFormat;
+	return (format == eEffectBufferFormatRGBA16F) ? EEffectBufferFormat::RGBA16F : EEffectBufferFormat::RGBA8;
 }
 
 void EffectShaderUserObject::RecalculateWidthAndHeight(int& w, int& h) const

@@ -84,6 +84,13 @@ enum EEffectResolution
 	eEffectResolutionDownscale4x
 };
 
+// a pixel format of the effect buffers (the history, the output as a source of another effect, the passes)
+enum EEffectBufferFormatProperty
+{
+	eEffectBufferFormatRGBA8,
+	eEffectBufferFormatRGBA16F
+};
+
 /// result of the last shader loading attempt.
 /// It is written by the thread that loads shaders (render thread) and read from UI, so it is kept as a plain value
 enum class EEffectLoadState : int
@@ -125,6 +132,9 @@ public:
 
 	//! list object slot values of the pass object
 	virtual bool OnRenderPassBegin(const int pass, PostEffectRenderContext& renderContext, PostEffectContextProxy* effectContext) override;
+
+	//! Buffer Format of the user object
+	virtual EEffectBufferFormat GetBufferFormat() const override;
 
 protected:
 	friend class EffectShaderUserObject;
@@ -202,6 +212,9 @@ public: // PROPERTIES
 	// TODO: customize the size, to have a downsample option, upsample option and custom defined size option
 	
 	FBPropertyBaseEnum<EEffectResolution> Resolution;
+	//! RGBA8 or RGBA16F for the effect buffers: the history (historySampler), the output as a source of another effect,
+	//!  the passes. An effect in the effects chain writes into the chain buffer (RGBA8), its history keeps the format
+	FBPropertyBaseEnum<EEffectBufferFormatProperty> BufferFormat;
 
 	FBPropertyListObject		OutputVideo; //!< in case of render to texture, let's expose it in the FBVideoMemory
 

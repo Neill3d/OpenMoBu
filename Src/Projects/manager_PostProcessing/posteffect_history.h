@@ -11,6 +11,7 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 
 #include "GL/glew.h"
 #include "Framebuffer.h"
+#include "posteffect_history_validity.h"
 
 #include <array>
 #include <cstdint>
@@ -25,6 +26,12 @@ enum class EEffectBufferFormat : uint8_t
 	RGBA16F
 };
 
+// set the color format of the attachments, call it before the textures are made (FrameBuffer::ReSize)
+void SetFramebufferColorFormat(FrameBuffer* buffer, int numberOfColorAttachments, EEffectBufferFormat format);
+
+// a part of a framebuffer pool name, the pool doesn't compare formats, a format needs its own buffer
+[[nodiscard]] const char* GetBufferFormatNameSuffix(EEffectBufferFormat format) noexcept;
+
 /// <summary>
 /// what the content of a history attachment was drawn with, the history is valid for the next draw
 ///  only when these values are still compatible (see the validity rules)
@@ -35,6 +42,7 @@ struct EffectHistoryRecord
 
 	double localTime{ 0.0 }; //!< playback time of the draw (in seconds)
 	float modelViewProj[16]{ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }; //!< the camera of the draw
+	EffectHistoryKeys keys; //!< what the draw depends on, see EffectHistoryValidity
 };
 
 /// <summary>

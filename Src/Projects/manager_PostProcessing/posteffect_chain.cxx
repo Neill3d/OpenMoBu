@@ -830,6 +830,7 @@ bool PostEffectChain::Render(
 			renderContext.colorAttachment = doubleBufferRequest->GetWriteAttachment();
 			renderContext.generateMips = generateMips;
 			renderContext.userTextureSlot = CommonEffect::UserSamplerSlot;
+			renderContext.isHistoryAllowed = true;
 
 			effect->Render(renderContext, effectContextProxy);
 

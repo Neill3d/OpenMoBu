@@ -60,11 +60,11 @@ So you write only `void mainImage(out vec4 fragColor, in vec2 fragCoord)` and us
 | `linearDepthSampler` | 2 | Linear depth: positive camera-space distance in scene units (`.r`). | Produced only when an effect in the chain uses it. It can be half resolution. |
 | `normalSampler` | 3 | World-space normals. | **Not produced yet**, so don't rely on it. |
 | `maskSampler` | 4 | The mask channel selected for the effect; the mask value is in `.r`. | Use it together with `useMasking`. |
-| `historySampler` | 5 | The effect's own output of its previous draw. | **Not produced yet**: `historyValid` is always 0. The names `historyValid`, `historyModelViewProj` and `historyLocalTime` are reserved for it. |
+| `historySampler` | 5 | The effect's own output of its previous draw. | Kept only when the shader reads it. See [History of the effect output](#history-of-the-effect-output). |
 
 Texture properties of the shader (`sampler2D` user properties) are bound from slot 6 on.
 
-In the **Texture User Effect** there is no scene render pass, so `depthSampler`, `linearDepthSampler`, `normalSampler` and `maskSampler` aren't available. The texture reports them as unsupported.
+In the **Texture User Effect** there is no scene render pass, so `depthSampler`, `linearDepthSampler`, `normalSampler` and `maskSampler` aren't available. It has no effect history either, so `historySampler` isn't available. The texture reports them as unsupported.
 
 The Texture User Effect also works without an input layer. Its first layer is the `inputSampler` image. With no layer connected, `inputSampler` is a blank image filled with the texture's **Background Color**, and the texture size is **Blank Width** × **Blank Height** (1024 × 1024 by default).
 
@@ -171,7 +171,7 @@ All values are for the camera of the processed view, evaluated for the current f
 | `projection` | `mat4` | Camera projection matrix. |
 | `modelViewProj` | `mat4` | `projection * modelView`. |
 | `invModelViewProj` | `mat4` | Inverse of `modelViewProj` (clip space → world space). |
-| `prevFrameModelViewProj` | `mat4` | `modelViewProj` of the camera one animation frame earlier, for motion vectors. It replaces `prevModelViewProj` of beta_22; a shader with the old name gets a warning in Status and no value. In real-time playback the viewer draws at its own rate, so the matrix is interpolated between the drawn frames around that time; the motion always covers one frame, however often the viewer draws. It equals `modelViewProj` (no motion) on the first frame, after a camera switch, and when time jumps (more than 3 frames forward, or any step back), and covers less than a frame during the first frame after that. A redraw of the same time keeps it. |
+| `prevFrameModelViewProj` | `mat4` | `modelViewProj` of the camera one animation frame earlier, for motion vectors. It replaces `prevModelViewProj` of beta_22; a shader with the old name gets a warning in Status and no value. To reproject `historySampler`, use `historyModelViewProj` instead (see [History of the effect output](#history-of-the-effect-output)). In real-time playback the viewer draws at its own rate, so the matrix is interpolated between the drawn frames around that time; the motion always covers one frame, however often the viewer draws. It equals `modelViewProj` (no motion) on the first frame, after a camera switch, and when time jumps (more than 3 frames forward, or any step back), and covers less than a frame during the first frame after that. A redraw of the same time keeps it. |
 | `zNear` | `float` | Camera **Near Plane** distance, in scene units. |
 | `zFar` | `float` | Camera **Far Plane** distance, in scene units. |
 | `cameraIsOrtho` | `float` | 1 for an orthogonal camera, 0 for a perspective one. |
@@ -219,6 +219,111 @@ float LinearDepth(vec2 uv)
 float DefocusAmount(vec2 uv)
 {
     return abs(texture(linearDepthSampler, uv).r - cameraFocusDistance) / max(cameraFocusDistance, 0.0001);
+}
+```
+
+---
+
+## History of the effect output
+
+A user effect can read **its own output from its previous draw**. With a reprojection, that is enough for a temporal accumulation (TAA-style): a pixel that flickers from frame to frame gets steady.
+
+| Name | Type | Value |
+|---|---|---|
+| `historySampler` | `sampler2D` | The effect's own final output (after its last pass) of its previous draw, at the same size as the effect's buffer. |
+| `historyValid` | `float` (or `bool`) | 1 when the history can be used, 0 otherwise (see below). |
+| `historyModelViewProj` | `mat4` | `modelViewProj` of the camera the history was drawn with. Use it to find where a pixel was in `historySampler`. |
+| `historyLocalTime` | `float` | Playback time of the history, in seconds. |
+
+- **Only when the shader reads it.** The plugin keeps a history only for an effect whose shader (the selected variation) reads `historySampler`. A declared but unused sampler is stripped by the compiler, and then there is no history. Other effects render as before. A history costs two buffers of the effect's size and one copy per draw.
+- **One history per place.** An effect drawn in the effects chain and an effect connected to a `sampler2D` property of another effect each have their own history. An effect used by two other effects has two.
+- **The viewer and a file render are separate.** A file render keeps its own history and follows the rendered frames: frame n reads frame n−1.
+- **Released when unused.** When the effect is switched off or its shader stops reading `historySampler`, the history is released after a few frames. A new one starts with `historyValid = 0`.
+- **Not in the Texture User Effect.**
+
+### When the history is not valid
+
+`historyValid` is 0, and `historyModelViewProj` and `historyLocalTime` are the current values, when:
+- it is the first draw, or the buffer is new: the effect was resized, its **Resolution** or **Buffer Format** changed;
+- the shader was loaded again (**Reload Shader**, a context change), or another variation is selected;
+- the scene changed (file new, open, merge), the pane camera or the post process object changed;
+- a file render started or ended;
+- playback time went back (scrubbing back, a playback loop), or forward by more than 3 frames (a jump).
+
+It stays valid for a step forward of a part of a frame up to 3 frames, and for a redraw of the same time, also when the camera moves during a pause. The viewer draws at its own rate: in real-time playback that is often several draws per animation frame, or a dropped frame.
+
+### Two kinds of "previous"
+
+| | `prevFrameModelViewProj` | `historyModelViewProj` |
+|---|---|---|
+| Is | the camera one animation frame back | the camera of the draw that is in `historySampler` |
+| Time back | always one frame (`iFrameDuration`) | the time since the previous draw (`iLocalTime - historyLocalTime`), often a part of a frame in the viewer |
+| Use | motion vectors, motion blur | reprojection of the history |
+
+In a file render that renders every frame they are the same matrix. In the viewer they differ, so reproject the history with `historyModelViewProj` only.
+
+### Blend per animation frame
+
+A blend of a fixed share per draw (`mix(previous, current, 0.15)`) smooths over more time when the viewer draws slower, so the viewer and a file render look different. Scale the share by the time step instead, then it is a share per animation frame, and a redraw of the same time doesn't change the history:
+
+```glsl
+float frames = max(iLocalTime - historyLocalTime, 0.0) / max(iFrameDuration, 1e-6);
+float alpha = 1.0 - pow(1.0 - 0.15, frames);   // 15% of the current frame per animation frame
+FragColor = mix(previous, current, alpha);
+```
+
+### Buffer Format
+
+The user effect property **Buffer Format** (RGBA8 or RGBA16F) sets the pixel format of the history, of the effect's output when it is connected to another effect, and of its intermediate passes. A history blended at 10–20 % per frame loses its low bits in RGBA8, which gives banding and ghost trails; use RGBA16F for it. An effect drawn in the effects chain still writes into the chain buffer (RGBA8), its history keeps the selected format.
+
+### Example
+
+`MB_Scenes/GLSL/test_history.glslf` is a complete temporal accumulation. The main part:
+
+```glsl
+uniform sampler2D inputSampler;
+uniform sampler2D depthSampler;
+uniform sampler2D historySampler;
+uniform float historyValid;
+uniform mat4 historyModelViewProj;
+uniform float historyLocalTime;
+uniform mat4 invModelViewProj;
+uniform float iLocalTime;
+uniform float iFrameDuration;
+
+void main(void)
+{
+    vec4 current = texture(inputSampler, texCoord);
+    if (historyValid < 0.5)
+    {
+        FragColor = current;
+        return;
+    }
+
+    // where this pixel was in the history
+    float z = texture(depthSampler, texCoord).x * 2.0 - 1.0;
+    vec4 world = invModelViewProj * vec4(texCoord * 2.0 - 1.0, z, 1.0);
+    world /= world.w;
+    vec4 historyClip = historyModelViewProj * world;
+    vec2 historyUV = historyClip.xy / historyClip.w * 0.5 + 0.5;
+    bool inside = historyClip.w > 0.0
+        && all(greaterThanEqual(historyUV, vec2(0.0))) && all(lessThanEqual(historyUV, vec2(1.0)));
+
+    // clamp the history to the current 3x3 neighbourhood, so moving objects don't leave ghosts
+    vec2 texel = 1.0 / vec2(textureSize(inputSampler, 0));
+    vec4 lo = current, hi = current;
+    for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x)
+    {
+        vec4 c = texture(inputSampler, texCoord + vec2(x, y) * texel);
+        lo = min(lo, c);
+        hi = max(hi, c);
+    }
+    vec4 previous = clamp(texture(historySampler, historyUV), lo, hi);
+
+    float frames = max(iLocalTime - historyLocalTime, 0.0) / max(iFrameDuration, 1e-6);
+    float alpha = 1.0 - pow(1.0 - 0.15, frames);
+    FragColor = inside ? mix(previous, current, alpha) : current;
 }
 ```
 

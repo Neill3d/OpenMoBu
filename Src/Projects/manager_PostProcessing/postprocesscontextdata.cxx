@@ -167,6 +167,7 @@ void PostProcessContextData::SetVideoRendering(bool isVideoRendering)
 		return;
 
 	mVideoRendering.store(isVideoRendering, std::memory_order_release);
+	mRenderSession.fetch_add(1, std::memory_order_acq_rel);
 
 	if (isVideoRendering)
 	{
@@ -836,6 +837,7 @@ void PostProcessContextData::PrepareContextParameters(PostEffectContextProxy::Pa
     contextParametersOut.localTime = localTimeSecs;
     contextParametersOut.localTimeDT = localTimeDT;
     contextParametersOut.frameDuration = FBTime(0, 0, 0, 1).GetSecondDouble();
+    contextParametersOut.renderSession = mRenderSession.load(std::memory_order_acquire);
 }
 
 void PostProcessContextData::PrepareContextParametersForCamera(PostEffectContextProxy::Parameters& contextParametersOut, FBCamera* pCamera, int nPane) const

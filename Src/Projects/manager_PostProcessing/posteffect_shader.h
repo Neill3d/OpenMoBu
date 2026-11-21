@@ -10,6 +10,7 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 */
 
 #include "posteffect_rendercontext.h"
+#include "posteffect_history.h"
 #include "shaderproperty_generation.h"
 #include <atomic>
 #include <memory>
@@ -298,6 +299,7 @@ protected:
 
 	bool isDownscale{ false };
 	int version{ 0 }; //!< keep track of resolution modifications, inc version everytime we change resolution
+	std::atomic<uint32_t> mLoadGeneration{ 0 }; //!< a unique value of every shader load, an effect history of another load is not valid
 	
 	int mMaskIndex{ -1 }; //!< which mask channel the effect is use (-1 for a default, globally defined mask channel)
 
@@ -333,4 +335,28 @@ protected:
 
 	// call at the end of the Render method
 	virtual void OnRenderEnd(PostEffectRenderContext& renderContextParent, PostEffectContextProxy* effectContext) {}
+
+	//
+	// HISTORY of the effect output (historySampler)
+
+	// a pixel format of the effect buffers: the history, the output as a source of another effect, the passes
+	//  NOTE: an effect drawn in the effects chain writes into the chain buffer (RGBA8), its history keeps the format
+	virtual EEffectBufferFormat GetBufferFormat() const { return EEffectBufferFormat::RGBA8; }
+
+public:
+	// a pixel format of the effect buffers (see GetBufferFormat), a source effect output is rendered in it
+	[[nodiscard]] EEffectBufferFormat GetEffectBufferFormat() const { return GetBufferFormat(); }
+
+private:
+
+	// a history of the draw site, nullptr when the current shader doesn't read historySampler
+	EffectHistory* RequestHistory(const PostEffectRenderContext& renderContext) const;
+	// what the current draw depends on, a history drawn with other keys is not valid
+	EffectHistoryKeys MakeHistoryKeys(const PostEffectContextProxy* effectContext) const;
+	// bind the previous output and upload history* uniforms (they are "no history" values without a history)
+	void BindHistory(const EffectHistory* history, uint64_t frameIndex, const EffectHistoryKeys& keys,
+		const PostEffectContextProxy* effectContext) const;
+	// the final pass goes into the history, then it's copied into the target of the effect
+	void RenderFinalPass(int passIndex, PostEffectRenderContext& renderContext, PostEffectContextProxy* effectContext,
+		EffectHistory* history, uint64_t frameIndex, const EffectHistoryKeys& keys);
 };

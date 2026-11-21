@@ -27,6 +27,7 @@ namespace
 	constexpr int UNSUPPORTED_LINEAR_DEPTH = 2;
 	constexpr int UNSUPPORTED_NORMAL = 4;
 	constexpr int UNSUPPORTED_MASK = 8;
+	constexpr int UNSUPPORTED_HISTORY = 16; //!< historySampler, the texture has no effect history
 
 	// number of compositions to repeat after a shader (re)load, nested effects build their property schemes on the first render
 	constexpr int WARMUP_FRAMES = 3;
@@ -161,6 +162,7 @@ std::string TextureUserEffect::ComposeStatusText()
 		if (unsupported & UNSUPPORTED_LINEAR_DEPTH) text += " linear depth";
 		if (unsupported & UNSUPPORTED_NORMAL) text += " world normal";
 		if (unsupported & UNSUPPORTED_MASK) text += " mask";
+		if (unsupported & UNSUPPORTED_HISTORY) text += " history";
 	}
 	return text;
 }
@@ -409,6 +411,7 @@ void TextureUserEffect::RenderUserEffect(EffectShaderUserObject* userEffect, FBT
 		if (shader->IsLinearDepthSamplerUsed()) unsupported |= UNSUPPORTED_LINEAR_DEPTH;
 		if (shader->IsWorldNormalSamplerUsed()) unsupported |= UNSUPPORTED_NORMAL;
 		if (shader->IsMaskSamplerUsed()) unsupported |= UNSUPPORTED_MASK;
+		if (shader->IsHistorySamplerUsed()) unsupported |= UNSUPPORTED_HISTORY;
 	}
 	mUnsupportedSamplers.store(unsupported, std::memory_order_release);
 

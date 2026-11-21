@@ -88,6 +88,7 @@ public:
 		int w{ 1 }; //!< viewport width
 		int h{ 1 }; //!< viewport height
 		int localFrame{ 0 }; //!< playback frame number
+		uint32_t renderSession{ 0 }; //!< changes when a file render starts or ends (an effect history is reset)
 		bool isSkipFrame{ false }; //!< in case of system camera or schematic view for the given pane
 	};
 
@@ -161,6 +162,8 @@ public:
 	[[nodiscard]] double GetSystemTimeDT() const noexcept { return cache.parameters.sysTimeDT; }
 	// duration of one animation frame of the scene frame rate (in seconds)
 	[[nodiscard]] double GetFrameDuration() const noexcept { return cache.parameters.frameDuration; }
+	// changes when a file render starts or ends
+	[[nodiscard]] uint32_t GetRenderSession() const noexcept { return cache.parameters.renderSession; }
 
 	[[nodiscard]] double* GetCameraPosition() const noexcept { return cache.cameraPosition; }
 	[[nodiscard]] const float* GetCameraPositionF() const noexcept { return cache.cameraPositionF; }

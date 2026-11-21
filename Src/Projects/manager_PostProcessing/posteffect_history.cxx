@@ -11,6 +11,25 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 
 #include <algorithm>
 
+void SetFramebufferColorFormat(FrameBuffer* buffer, int numberOfColorAttachments, EEffectBufferFormat format)
+{
+	if (!buffer)
+		return;
+
+	const bool isFloat = (format == EEffectBufferFormat::RGBA16F);
+	for (int i = 0; i < numberOfColorAttachments; ++i)
+	{
+		buffer->SetColorFormat(i, GL_RGBA);
+		buffer->SetColorInternalFormat(i, isFloat ? GL_RGBA16F : GL_RGBA8);
+		buffer->SetColorType(i, isFloat ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE);
+	}
+}
+
+const char* GetBufferFormatNameSuffix(EEffectBufferFormat format) noexcept
+{
+	return (format == EEffectBufferFormat::RGBA16F) ? "_rgba16f" : "";
+}
+
 EffectHistory::EffectHistory(int width, int height, EEffectBufferFormat format)
 	: mWidth(std::max(1, width))
 	, mHeight(std::max(1, height))
@@ -20,13 +39,10 @@ EffectHistory::EffectHistory(int width, int height, EEffectBufferFormat format)
 	constexpr int numberOfColorAttachments = 2;
 	mFramebuffer = std::make_unique<FrameBuffer>(mWidth, mHeight, flags, numberOfColorAttachments);
 
-	const bool isFloat = (format == EEffectBufferFormat::RGBA16F);
+	SetFramebufferColorFormat(mFramebuffer.get(), numberOfColorAttachments, format);
 
 	for (int i = 0; i < numberOfColorAttachments; ++i)
 	{
-		mFramebuffer->SetColorFormat(i, GL_RGBA);
-		mFramebuffer->SetColorInternalFormat(i, isFloat ? GL_RGBA16F : GL_RGBA8);
-		mFramebuffer->SetColorType(i, isFloat ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE);
 		// NOTE: a reprojected history is read between texels
 		mFramebuffer->SetFilter(i, FrameBuffer::filterLinear);
 		mFramebuffer->SetClamp(i, GL_CLAMP_TO_EDGE);

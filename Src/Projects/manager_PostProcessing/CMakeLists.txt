@@ -225,11 +225,13 @@ set (POSTEFFECTSTESTS
     tests/shaderproperty_naming_tests.cpp
     tests/shaderproperty_generation_tests.cpp
     tests/shadervariations_tests.cpp
+    tests/effecthistory_validity_tests.cpp
     tests/test_stubs.cpp
     # the uniform naming rules have no fbsdk or GL dependencies, compiled into the tests directly
     shaderproperty_naming.h
     shaderproperty_naming.cpp
     shaderproperty_generation.h
+    posteffect_history_validity.h
 )
 source_group("Tests" FILES ${POSTEFFECTSTESTS})
 

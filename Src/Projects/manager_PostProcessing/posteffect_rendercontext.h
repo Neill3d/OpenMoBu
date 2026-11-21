@@ -45,6 +45,10 @@ struct PostEffectRenderContext
 
 	bool generateMips{ false };
 
+	// HISTORY: an effect that reads historySampler keeps its output of the previous draw at this site
+	bool isHistoryAllowed{ false }; //!< the effects chain and the sources it renders, not the texture user effect
+	uint32_t historySiteKey{ 0 }; //!< a hash of the site name, 0 - the effect is drawn in the effects chain
+
 	void ClearOverrideUniforms() {
 		overrideUniforms.clear();
 	}

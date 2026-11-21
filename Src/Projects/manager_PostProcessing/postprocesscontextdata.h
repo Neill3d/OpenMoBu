@@ -73,6 +73,8 @@ public:
 	int				mSchematicViewIndex{ -1 }; // -1 in case there is no pane with schematic view
 	//! the context renders a video (file rendering), see SetVideoRendering
 	std::atomic<bool> mVideoRendering{ false };
+	//! changes when a video rendering starts or ends, effect histories of one session are not valid in another
+	std::atomic<uint32_t> mRenderSession{ 0 };
 	//! evaluation of the effect contexts, the evaluation thread and the video frame preparation (render thread) must not overlap
 	std::mutex		mEvaluateMutex;
 	bool			mHasPostProcessing = false;
