@@ -201,7 +201,7 @@ All values are for the camera of the processed view, evaluated for the current f
 | `projection` | `mat4` | Camera projection matrix. |
 | `modelViewProj` | `mat4` | `projection * modelView`. |
 | `invModelViewProj` | `mat4` | Inverse of `modelViewProj` (clip space → world space). |
-| `prevFrameModelViewProj` | `mat4` | `modelViewProj` of the camera one animation frame earlier, for motion vectors. It replaces `prevModelViewProj` of beta_22; a shader with the old name gets a warning in Status and no value. To reproject `historySampler`, use `historyModelViewProj` instead (see [History of the effect output](#history-of-the-effect-output)). In real-time playback the viewer draws at its own rate, so the matrix is interpolated between the drawn frames around that time; the motion always covers one frame, however often the viewer draws. It equals `modelViewProj` (no motion) on the first frame, after a camera switch, and when time jumps (more than 3 frames forward, or any step back), and covers less than a frame during the first frame after that. A redraw of the same time keeps it. |
+| `prevFrameModelViewProj` | `mat4` | `modelViewProj` of the camera one animation frame earlier, for motion vectors. To reproject `historySampler`, use `historyModelViewProj` instead (see [History of the effect output](#history-of-the-effect-output)). In real-time playback the viewer draws at its own rate, so the matrix is interpolated between the drawn frames around that time; the motion always covers one frame, however often the viewer draws. It equals `modelViewProj` (no motion) on the first frame, after a camera switch, and when time jumps (more than 3 frames forward, or any step back), and covers less than a frame during the first frame after that. A redraw of the same time keeps it. |
 | `zNear` | `float` | Camera **Near Plane** distance, in scene units. |
 | `zFar` | `float` | Camera **Far Plane** distance, in scene units. |
 | `cameraIsOrtho` | `float` | 1 for an orthogonal camera, 0 for a perspective one. |
@@ -265,7 +265,7 @@ A user effect can read **its own output from its previous draw**. With a reproje
 | `historyModelViewProj` | `mat4` | `modelViewProj` of the camera the history was drawn with. Use it to find where a pixel was in `historySampler`. |
 | `historyLocalTime` | `float` | Playback time of the history, in seconds. |
 
-- **Only when the shader reads it.** The plugin keeps a history only for an effect whose shader (the selected variation) reads `historySampler`. A declared but unused sampler is stripped by the compiler, and then there is no history. Other effects render as before. A history costs two buffers of the effect's size and one copy per draw.
+- **Only when the shader reads it.** The plugin keeps a history only for an effect whose shader (the selected variation) reads `historySampler`. A declared but unused sampler is stripped by the compiler, and then there is no history. A history costs two buffers of the effect's size and one copy per draw.
 - **One history per place.** An effect drawn in the effects chain and an effect connected to a `sampler2D` property of another effect each have their own history. An effect used by two other effects has two.
 - **The viewer and a file render are separate.** A file render keeps its own history and follows the rendered frames: frame n reads frame n−1.
 - **Released when unused.** When the effect is switched off or its shader stops reading `historySampler`, the history is released after a few frames. A new one starts with `historyValid = 0`.
@@ -308,7 +308,7 @@ The user effect property **Buffer Format** (RGBA8 or RGBA16F) sets the pixel for
 
 ### Example
 
-`MB_Scenes/GLSL/test_history.glslf` is a complete temporal accumulation. The main part:
+A temporal accumulation with reprojection and a neighbourhood clamp:
 
 ```glsl
 uniform sampler2D inputSampler;
@@ -473,8 +473,6 @@ void main(void)
     FragColor = vec4(color.rgb + light_objects_color * light_objects_intensity * glow * visible, color.a);
 }
 ```
-
-The `MB_Scenes/GLSL/lensflare*.glslf` samples port the built-in Lens Flare, with a list slot for its lights.
 
 ---
 
