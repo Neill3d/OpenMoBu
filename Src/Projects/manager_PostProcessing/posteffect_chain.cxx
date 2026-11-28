@@ -53,6 +53,15 @@ void PostEffectChain::ChangeContext()
 	}
 }
 
+void PostEffectChain::ResetRenderData()
+{
+	for (RenderData& data : mRenderData)
+	{
+		data.Reset();
+		data.maskModelValues.clear();
+	}
+}
+
 bool PostEffectChain::IsReadyToRender() const
 {
 	bool lSuccess = true;
@@ -578,8 +587,18 @@ void PostEffectChain::Evaluate(PostEffectContextProxy* effectContextProxy)
 		return;
 	}
 	
-	if (!PrepareChainOrder(effectChain, effectContextProxy->GetEffectCollection()))
-	{	
+	const bool isChainPrepared = PrepareChainOrder(effectChain, effectContextProxy->GetEffectCollection());
+
+	// the effects are alive here (a delete waits for the evaluation lock), the render checks the tokens
+	data.mChainLifetimes.clear();
+	data.mChainLifetimes.reserve(effectChain.size());
+	for (const PostEffectBufferShader* effect : effectChain)
+	{
+		data.mChainLifetimes.push_back(effect ? effect->GetLifetimeToken() : PostEffectBufferShader::LifetimeToken{});
+	}
+
+	if (!isChainPrepared)
+	{
 		return;
 	}
 
@@ -927,8 +946,13 @@ bool PostEffectChain::Render(
 
 		// render each effect in order
 
-		for (const auto& effect : effectChain)
+		for (size_t effectIndex = 0; effectIndex < effectChain.size(); ++effectIndex)
 		{
+			// the chain is prepared in the evaluation, an effect could be destroyed since then (a deleted user effect object)
+			const bool isEffectAlive = effectIndex < data.mChainLifetimes.size()
+				&& !data.mChainLifetimes[effectIndex].expired();
+
+			PostEffectBufferShader* effect = isEffectAlive ? effectChain[effectIndex] : nullptr;
 			if (!effect || !effect->IsActive())
 			{
 				continue;

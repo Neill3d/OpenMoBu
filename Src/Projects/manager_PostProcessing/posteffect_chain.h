@@ -47,6 +47,10 @@ public:
 	void Synchronize();
 
 	void ChangeContext();
+	/// drop the prepared chains of both buffers, they keep raw pointers to effects that could be destroyed
+	///  (a deleted user effect object), the frame is not rendered until a next evaluation prepares a new chain
+	/// NOTE: call it with the evaluation locked, the evaluation thread writes into the render data
+	void ResetRenderData();
 	/// w,h - local buffer size for processing, pCamera - current pane camera for processing
 	bool IsReadyToRender() const;
 
@@ -87,6 +91,8 @@ protected:
 	{
 		// prepared effects to be processed during render
 		std::vector<PostEffectBufferShader*>		mChain; 
+		//! a token per mChain entry, an effect could be destroyed after the evaluation (a deleted user effect object)
+		std::vector<std::weak_ptr<const void>>		mChainLifetimes;
 		
 		bool isReady = false;
 
@@ -105,6 +111,7 @@ protected:
 		{
 			isReady = false;
 			mChain.clear();
+			mChainLifetimes.clear();
 		}
 	};
 

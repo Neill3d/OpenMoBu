@@ -283,3 +283,42 @@ TEST(ShaderPropertyValueTest, MultipleValues)
     EXPECT_FLOAT_EQ(value.GetFloatData()[0], 1.0f);
     EXPECT_FLOAT_EQ(value.GetFloatData()[3], 4.0f);
 }
+
+// ---------------------------------------------------------------------------
+// ShaderPropertyValue: a source effect object with a lifetime token
+// ---------------------------------------------------------------------------
+// The values are collected in the evaluation and read in the render, a user effect
+// object could be deleted in between. The value must not give out a destroyed object.
+TEST(ShaderPropertyValueTest, ShaderUserObjectLifetime)
+{
+    int object = 0; // stands for an effect user object
+
+    // no token, the value keeps the object as it is
+    ShaderPropertyValue plainValue(EPropertyType::SHADER_USER_OBJECT);
+    plainValue.SetShaderUserObject(&object);
+    EXPECT_EQ(plainValue.GetShaderUserObject<int>(), &object);
+
+    // a token of an alive object
+    auto lifetime = std::make_shared<char>('\0');
+    ShaderPropertyValue value(EPropertyType::SHADER_USER_OBJECT);
+    value.SetShaderUserObject(&object, std::weak_ptr<const void>(lifetime));
+    EXPECT_EQ(value.GetShaderUserObject<int>(), &object);
+
+    // a copy (a value map is copied between the evaluation and the render) shares the token
+    const ShaderPropertyValue valueCopy(value);
+    EXPECT_EQ(valueCopy.GetShaderUserObject<int>(), &object);
+
+    // the object is destroyed
+    lifetime.reset();
+    EXPECT_EQ(value.GetShaderUserObject<int>(), nullptr);
+    EXPECT_EQ(valueCopy.GetShaderUserObject<int>(), nullptr);
+
+    // an empty token, an object without its effect shader is treated as a destroyed one
+    ShaderPropertyValue emptyTokenValue(EPropertyType::SHADER_USER_OBJECT);
+    emptyTokenValue.SetShaderUserObject(&object, std::weak_ptr<const void>{});
+    EXPECT_EQ(emptyTokenValue.GetShaderUserObject<int>(), nullptr);
+
+    // setting an object without a token drops the previous token
+    value.SetShaderUserObject(&object);
+    EXPECT_EQ(value.GetShaderUserObject<int>(), &object);
+}

@@ -14,6 +14,7 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <memory>
 #include <variant>
 #include <vector>
 
@@ -135,10 +136,11 @@ struct SHADER_PROPERTY_CORE_API ShaderPropertyValue
 		return nullptr;
 	}
 
+	//! nullptr when the object has been destroyed since the value was collected (see SetShaderUserObject with a lifetime)
 	template<typename T>
 	inline T* GetShaderUserObject() const {
 		if (type == EPropertyType::SHADER_USER_OBJECT)
-			return static_cast<T*>(objectValue);
+			return (hasObjectLifetime && objectLifetime.expired()) ? nullptr : static_cast<T*>(objectValue);
 		LOGE("Trying to get shader user object value from a property of type %d\n", static_cast<int>(type));
 		return nullptr;
 	}
@@ -154,9 +156,22 @@ struct SHADER_PROPERTY_CORE_API ShaderPropertyValue
 	template<typename T>
 	inline void SetShaderUserObject(T* shaderUserObjectIn) {
 		if (type == EPropertyType::SHADER_USER_OBJECT)
+		{
 			objectValue = shaderUserObjectIn;
+			objectLifetime.reset();
+			hasObjectLifetime = false;
+		}
 		else
 			LOGE("Trying to set shader user object value to a property of type %d\n", static_cast<int>(type));
+	}
+
+	//! the values are collected in the evaluation and read in the render, the object could be deleted in between,
+	//!  the lifetime token expires with the object (an empty token is treated as a destroyed object)
+	template<typename T>
+	inline void SetShaderUserObject(T* shaderUserObjectIn, std::weak_ptr<const void> lifetimeIn) {
+		SetShaderUserObject(shaderUserObjectIn);
+		objectLifetime = std::move(lifetimeIn);
+		hasObjectLifetime = true;
 	}
 
 private:
@@ -168,6 +183,8 @@ private:
 	//};
 
 	void* objectValue{ nullptr };
+	std::weak_ptr<const void> objectLifetime; //!< see SetShaderUserObject
+	bool hasObjectLifetime{ false };
 
 private:
 

@@ -448,6 +448,11 @@ void PostProcessingManager::StopEvaluationOfOutdatedPanes(bool isSceneChangeBegi
 	{
 		contextData->SetNeedToResetPaneSettings(true);
 		std::unique_lock<std::mutex> evaluationLock = contextData->LockEvaluation();
+
+		// the pane contexts are reset on a next Synchronize only, while a deleted component (a user effect object)
+		//  is destroyed right after this event. A repaint before the Synchronize renders the prepared chain,
+		//  and the next RenderBeforeRender marks the panes current again, so drop the chains here
+		contextData->ResetRenderedEffectChains();
 	}
 }
 
@@ -539,8 +544,10 @@ void PostProcessingManager::EventSceneChange(HISender pSender, HKEvent pEvent)
 		for (FBComponent* component : components)
 		{
 			// a camera and a post process data could be used by the evaluation panes
+			// NOTE: a texture connected to an effect sampler is kept as a raw pointer in the collected property values,
+			//  the prepared chains are dropped (see ResetRenderedEffectChains) and the next evaluation reads the connections again
 			if (component && (component->Is(PostPersistentData::TypeInfo) || component->Is(EffectShaderUserObject::TypeInfo)
-				|| component->Is(FBCamera::TypeInfo)))
+				|| component->Is(FBCamera::TypeInfo) || component->Is(FBTexture::TypeInfo)))
 			{
 				StopEvaluationOfOutdatedPanes(false);
 				break;

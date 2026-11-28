@@ -69,6 +69,13 @@ public:
 
 	FBComponent* GetOwner() const { return mOwner; }
 
+	//! expires when the effect is destroyed. A prepared effects chain and collected property values keep raw pointers
+	//!  to effects (a user effect object could be deleted after the evaluation), they check the token before the use
+	//!  (see PostEffectChain::Render, ShaderPropertyValue::GetShaderUserObject)
+	//! NOTE: weak_ptr is thread-safe, the token could be taken in the evaluation thread
+	using LifetimeToken = std::weak_ptr<const void>;
+	LifetimeToken GetLifetimeToken() const { return mLifetime; }
+
 	bool IsActive() const { return isActive; }
 	void SetActive(const bool value) { isActive = value; }
 
@@ -296,6 +303,11 @@ protected:
 protected:
 
 	FBComponent* mOwner{ nullptr }; //!< scene component which used to communicate with a user and a scene
+
+private:
+	std::shared_ptr<const void> mLifetime{ std::make_shared<char>('\0') }; //!< see GetLifetimeToken
+
+protected:
 
 	bool isDownscale{ false };
 	int version{ 0 }; //!< keep track of resolution modifications, inc version everytime we change resolution

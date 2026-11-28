@@ -151,6 +151,10 @@ public:
 	// block the evaluation of effect contexts (for example while property schemes are published in the UI thread)
 	std::unique_lock<std::mutex> LockEvaluation() { return std::unique_lock<std::mutex>(mEvaluateMutex); }
 
+	// drop the prepared effect chains of all pane contexts (see PostEffectChain::ResetRenderData)
+	// NOTE: call it with the evaluation locked (see LockEvaluation)
+	void ResetRenderedEffectChains();
+
 	bool HasPostProcessing() const { return mHasPostProcessing; }
 	void UpdatePostProcessingFlag();
 	

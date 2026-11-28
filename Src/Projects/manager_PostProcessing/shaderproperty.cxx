@@ -363,7 +363,10 @@ void ShaderProperty::ReadTextureConnections(ShaderPropertyValue& value, FBProper
 				EffectShaderUserObject* shaderObject = FBCast<EffectShaderUserObject>(firstObject);
 
 				value.SetType(EPropertyType::SHADER_USER_OBJECT);
-				value.SetShaderUserObject(shaderObject);
+				// the object shader lives as long as the object (FBCreate / FBDestroy), its token expires with the object
+				const PostEffectBufferShader* userShader = shaderObject ? shaderObject->GetUserShaderPtr() : nullptr;
+				value.SetShaderUserObject(shaderObject,
+					userShader ? userShader->GetLifetimeToken() : PostEffectBufferShader::LifetimeToken{});
 				isFound = true;
 			}
 		}

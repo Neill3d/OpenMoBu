@@ -1434,3 +1434,17 @@ void PostProcessContextData::FreeFonts()
     mElemFonts.clear();
 #endif
 }
+
+void PostProcessContextData::ResetRenderedEffectChains()
+{
+    // the prepared chains of the effect contexts keep raw pointers to effects, a deleted user effect object
+    //  destroys its shader right away, while a context reset waits for a next Synchronize.
+    //  A repaint in between (for example a processEvents call from a python script) would render the outdated chain
+    for (int i = 0; i < MAX_PANE_COUNT; ++i)
+    {
+        if (mFXContexts[i])
+            mFXContexts[i]->GetFXChain()->ResetRenderData();
+        if (mPendingFXContexts[i])
+            mPendingFXContexts[i]->GetFXChain()->ResetRenderData();
+    }
+}
