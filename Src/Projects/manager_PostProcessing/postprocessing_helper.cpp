@@ -19,7 +19,9 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 
 #include <GL/glew.h>
 #include "fxmaskingshader.h"
+#include <algorithm>
 #include <functional>
+#include <vector>
 
 //////////////////////////////////////////////////////////////////////////////////
 //
@@ -385,10 +387,76 @@ void BindUniformMatrix(const int location, const FBMatrix& matrix)
 	glUniformMatrix4fv(location, 1, GL_FALSE, tm);
 }
 
+namespace
+{
+	// models with a requested mapping of the deformed vertex arrays on CPU (see RenderModel).
+	//  A request takes effect on a next evaluation, so it's kept while the model is masked, not per draw
+	// NOTE: the masks are rendered in the main (render) thread only, the handles are made and checked there
+	std::vector<HdlFBPlugTemplate<FBModel>>& GetVertexMappedModels()
+	{
+		static std::vector<HdlFBPlugTemplate<FBModel>> models;
+		return models;
+	}
+
+	bool IsConnectedToMaskingShader(FBModel* model)
+	{
+		for (int i = 0, count = model->Shaders.GetCount(); i < count; ++i)
+		{
+			if (FBIS(model->Shaders[i], FXMaskingShader))
+				return true;
+		}
+		return false;
+	}
+
+	void RequestVertexArrayMapping(FBModel* model, FBModelVertexData* vertexData)
+	{
+		std::vector<HdlFBPlugTemplate<FBModel>>& models = GetVertexMappedModels();
+		for (const HdlFBPlugTemplate<FBModel>& mappedModel : models)
+		{
+			if (mappedModel.Ok() && mappedModel.GetPlug() == model)
+				return;
+		}
+
+		vertexData->VertexArrayMappingRequest();
+		models.emplace_back(model);
+	}
+
+	// release the requests of models that are not masked anymore, a destroyed model is just forgotten
+	void ReleaseUnmaskedVertexArrayMappings()
+	{
+		std::vector<HdlFBPlugTemplate<FBModel>>& models = GetVertexMappedModels();
+		models.erase(std::remove_if(models.begin(), models.end(), [](const HdlFBPlugTemplate<FBModel>& mappedModel)
+			{
+				if (!mappedModel.Ok())
+					return true;
+
+				FBModel* model = static_cast<FBModel*>(mappedModel.GetPlug());
+				if (IsConnectedToMaskingShader(model))
+					return false;
+
+				if (FBModelVertexData* vertexData = model->ModelVertexData)
+					vertexData->VertexArrayMappingRelease();
+				return true;
+
+			}), models.end());
+	}
+
+	// number of floats per element of a vertex array, 0 for a type that can't be an attribute
+	GLint GetVertexArrayComponentCount(FBGeometryArrayElementType elementType)
+	{
+		switch (elementType)
+		{
+		case kFBGeometryArrayElementType_Float3: return 3;
+		case kFBGeometryArrayElementType_Float4: return 4;
+		default: return 0;
+		}
+	}
+}
+
 void RenderModel(FBModel* model)
 {
 	FBMatrix modelMatrix;
-	model->GetMatrix(modelMatrix);
+	model->GetMatrix(modelMatrix, kModelTransformation_Geometry, true);
 	BindUniformMatrix(5, modelMatrix);
 
 	FBModelVertexData* vertexData = model->ModelVertexData;
@@ -407,10 +475,37 @@ void RenderModel(FBModel* model)
 		const GLvoid* positionOffset = vertexData->GetVertexArrayVBOOffset(kFBGeometryArrayID_Point);
 		const GLvoid* normalOffset = vertexData->GetVertexArrayVBOOffset(kFBGeometryArrayID_Normal);
 
-		glBindBuffer(GL_ARRAY_BUFFER, id);
-		glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, positionOffset);
-		glBindBuffer(GL_ARRAY_BUFFER, normalId);
-		glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 0, normalOffset);
+		// NOTE: the deformed VBO ids are 0 when the model uses CPU skinning, the deformed arrays are read on CPU then
+		const bool hasVBO = (id > 0 && normalId > 0);
+
+		if (hasVBO)
+		{
+			glBindBuffer(GL_ARRAY_BUFFER, id);
+			glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, positionOffset);
+			glBindBuffer(GL_ARRAY_BUFFER, normalId);
+			glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 0, normalOffset);
+		}
+		else
+		{
+			RequestVertexArrayMapping(model, vertexData);
+
+			const void* position = vertexData->GetVertexArray(kFBGeometryArrayID_Point, true);
+			const void* normal = vertexData->GetVertexArray(kFBGeometryArrayID_Normal, true);
+			const GLint positionSize = GetVertexArrayComponentCount(vertexData->GetVertexArrayType(kFBGeometryArrayID_Point, true));
+			const GLint normalSize = GetVertexArrayComponentCount(vertexData->GetVertexArrayType(kFBGeometryArrayID_Normal, true));
+
+			// the arrays are not mapped yet (the request is processed on a next evaluation), skip the model for this frame
+			if (!position || !normal || positionSize == 0 || normalSize == 0)
+			{
+				vertexData->DisableOGLVertexData();
+				return;
+			}
+
+			// client side arrays, the pointers must not be taken as offsets of a buffer that EnableOGLVertexData has bound
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			glVertexAttribPointer(0, positionSize, GL_FLOAT, GL_FALSE, 0, position);
+			glVertexAttribPointer(2, normalSize, GL_FLOAT, GL_FALSE, 0, normal);
+		}
 
 		glEnableVertexAttribArray(0);
 		glEnableVertexAttribArray(2);
@@ -429,12 +524,18 @@ void RenderModel(FBModel* model)
 		glDisableVertexAttribArray(0);
 		glDisableVertexAttribArray(2);
 
+		// NOTE: a mapping request is released when the model is not masked anymore (see ReleaseUnmaskedVertexArrayMappings)
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+
 		vertexData->DisableOGLVertexData();
 	}
 }
 
 void RenderMaskedModels(const int maskIndex, FBCamera* camera, std::function<void(FBModel*, FXMaskingShader*)> preDrawCallback)
 {
+	// a few models at most, cheap to check for every rendered mask
+	ReleaseUnmaskedVertexArrayMappings();
+
 	if (FBIS(camera, FBCameraSwitcher))
 	{
 		camera = (FBCast<FBCameraSwitcher>(camera))->CurrentCamera;

@@ -211,7 +211,7 @@ void PostEffectChain::RenderSceneMaskToTexture(GLSLShaderProgram* shader, const 
 
 	const GLint baseColorLoc = shader->findLocation("baseColor");
 	const GLint maskValueLoc = shader->findLocation("maskValue");
-
+	
 	RenderMaskedModels(maskIndex, mLastCamera, [invert, baseColorLoc, maskValueLoc, &data](FBModel* renderModel, FXMaskingShader* maskingShader)
 		{
 			const bool isOcclusionRender = maskingShader->OcclusionRender;
