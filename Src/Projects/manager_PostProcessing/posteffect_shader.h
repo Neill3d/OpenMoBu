@@ -275,6 +275,8 @@ protected:
 	bool isActive{ true };
 	// variations of shader program for the given effect
 	std::vector<std::unique_ptr<GLSLShaderProgram>>	mVariations;
+	//! uniform initializer values of each variation program, read once the program is linked (see Load, InitializeUniforms)
+	std::vector<ShaderPropertyScheme::UniformInitialValues> mVariationInitialValues;
 
 	//! evaluation thread, read the variation property (see \ref GetVariationPropertyName) of the component
 	//!  the value is not clamped, an out of range or not loaded variation falls back to 0 in the caller

@@ -288,6 +288,7 @@ namespace _PostEffectShaderInternal
 void PostEffectBufferShader::FreeShaders()
 {
 	mVariations.clear();
+	mVariationInitialValues.clear();
 	mLoadGeneration.store(_PostEffectShaderInternal::NextLoadGeneration(), std::memory_order_release);
 }
 
@@ -307,6 +308,10 @@ void PostEffectBufferShader::ResetVariation(const int variationIndex)
 		mVariations.resize(static_cast<size_t>(variationIndex) + 1);
 	}
 	mVariations[variationIndex].reset();
+	if (variationIndex < static_cast<int>(mVariationInitialValues.size()))
+	{
+		mVariationInitialValues[variationIndex].clear();
+	}
 	bIsNeedToUpdatePropertyScheme = true;
 	mLoadGeneration.store(_PostEffectShaderInternal::NextLoadGeneration(), std::memory_order_release);
 }
@@ -325,6 +330,10 @@ bool PostEffectBufferShader::Load(const int variationIndex, const std::filesyste
 	if (isIndexExisting)
 	{
 		mVariations[variationIndex].reset();
+	}
+	if (variationIndex < static_cast<int>(mVariationInitialValues.size()))
+	{
+		mVariationInitialValues[variationIndex].clear();
 	}
 
 	std::unique_ptr<GLSLShaderProgram> shader = (useShaderToyCompatibility) 
@@ -345,6 +354,13 @@ bool PostEffectBufferShader::Load(const int variationIndex, const std::filesyste
 		mVariations.resize(static_cast<size_t>(variationIndex) + 1);
 	}
 	mVariations[variationIndex].swap(shader);
+
+	// NOTE: the program is just linked, no value is uploaded yet, uniforms have their initializer values
+	if (variationIndex >= static_cast<int>(mVariationInitialValues.size()))
+	{
+		mVariationInitialValues.resize(static_cast<size_t>(variationIndex) + 1);
+	}
+	mVariationInitialValues[variationIndex] = ShaderPropertyScheme::ReadUniformInitialValues(mVariations[variationIndex]->GetProgramObj());
 
 	bIsNeedToUpdatePropertyScheme = true;
 	mLoadGeneration.store(_PostEffectShaderInternal::NextLoadGeneration(), std::memory_order_release);
@@ -1201,7 +1217,10 @@ bool PostEffectBufferShader::InitializeUniforms(ShaderPropertyScheme* scheme, in
 	if (!shader || !shader->IsValid())
 		return false;
 
-	scheme->ReflectUniforms(shader->GetProgramObj(), DoPopulatePropertiesFromUniforms());
+	const ShaderPropertyScheme::UniformInitialValues* initialValues = (variationIndex >= 0 && variationIndex < static_cast<int>(mVariationInitialValues.size()))
+		? &mVariationInitialValues[variationIndex] : nullptr;
+
+	scheme->ReflectUniforms(shader->GetProgramObj(), DoPopulatePropertiesFromUniforms(), initialValues);
 	UploadDefaultValues(scheme, variationIndex);
 
 	return true;

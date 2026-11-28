@@ -55,6 +55,37 @@ namespace _ShaderPropertySchemeInternal
 
 		prop.SetName(info.propertyName);
 	}
+
+	// a property made for a uniform starts with the uniform initializer value (see ShaderPropertyScheme::ReadUniformInitialValues)
+	void SetDefaultValueFromInitializer(ShaderProperty& prop, const ShaderPropertyScheme::UniformInitialValues* initialValues)
+	{
+		if (!initialValues)
+			return;
+
+		// values of object slots and their companions come from scene models, a world to screen property is
+		//  a world position while the uniform is a screen position, an initializer doesn't fit their properties
+		if (prop.HasFlag(PropertyFlag::IsObjectSlot)
+			|| prop.HasFlag(PropertyFlag::IsObjectCompanion)
+			|| prop.HasFlag(PropertyFlag::ConvertWorldToScreenSpace))
+		{
+			return;
+		}
+
+		const auto it = initialValues->find(prop.GetLocation());
+		if (it == initialValues->cend())
+			return;
+
+		const std::array<float, 4>& v = it->second;
+		switch (prop.GetType())
+		{
+		case EPropertyType::INT: prop.SetDefaultValue(static_cast<int>(v[0])); break;
+		case EPropertyType::FLOAT: prop.SetDefaultValue(v[0]); break;
+		case EPropertyType::VEC2: prop.SetDefaultValue(v[0], v[1]); break;
+		case EPropertyType::VEC3: prop.SetDefaultValue(v[0], v[1], v[2]); break;
+		case EPropertyType::VEC4: prop.SetDefaultValue(v[0], v[1], v[2], v[3]); break;
+		default: break;
+		}
+	}
 };
 
 ///////////////////////////////////////////////////////////////////////////
@@ -385,7 +416,65 @@ bool ShaderPropertyScheme::ExportToJSON(const std::filesystem::path& filePath) c
 }
 
 
-int ShaderPropertyScheme::ReflectUniforms(const GLuint programId, bool doPopulatePropertiesFromUniforms)
+ShaderPropertyScheme::UniformInitialValues ShaderPropertyScheme::ReadUniformInitialValues(const GLuint programId)
+{
+	UniformInitialValues initialValues;
+	if (!programId)
+		return initialValues;
+
+	GLint count = 0;
+	glGetProgramiv(programId, GL_ACTIVE_UNIFORMS, &count);
+
+	GLint maxNameLen = 0;
+	glGetProgramiv(programId, GL_ACTIVE_UNIFORM_MAX_LENGTH, &maxNameLen);
+	if (count <= 0 || maxNameLen <= 0)
+		return initialValues;
+
+	std::vector<char> name(maxNameLen);
+
+	for (int i = 0; i < count; ++i)
+	{
+		GLsizei length = 0;
+		GLint size = 0;
+		GLenum type = 0;
+		glGetActiveUniform(programId, i, maxNameLen, &length, &size, &type, name.data());
+
+		// arrays are not made into properties (see ReflectUniforms)
+		if (size > 1)
+			continue;
+
+		const GLint location = glGetUniformLocation(programId, name.data());
+		if (location < 0)
+			continue;
+
+		std::array<float, 4> value{ 0.0f, 0.0f, 0.0f, 0.0f };
+		switch (type)
+		{
+		case GL_FLOAT:
+		case GL_BOOL:
+		case GL_FLOAT_VEC2:
+		case GL_FLOAT_VEC3:
+		case GL_FLOAT_VEC4:
+			// NOTE: the query writes as many floats as the uniform type has, a bool is converted to 0 or 1
+			glGetUniformfv(programId, location, value.data());
+			break;
+		case GL_INT:
+		{
+			GLint ivalue = 0;
+			glGetUniformiv(programId, location, &ivalue);
+			value[0] = static_cast<float>(ivalue);
+		} break;
+		default:
+			continue;
+		}
+
+		initialValues.emplace(location, value);
+	}
+
+	return initialValues;
+}
+
+int ShaderPropertyScheme::ReflectUniforms(const GLuint programId, bool doPopulatePropertiesFromUniforms, const UniformInitialValues* initialValues)
 {
 	using namespace _ShaderPropertySchemeInternal;
 
@@ -505,6 +594,7 @@ int ShaderPropertyScheme::ReflectUniforms(const GLuint programId, bool doPopulat
 				newProp.SetType(shaderType);
 
 				SetNameAndFlagsFromUniformInfo(newProp, nameInfo);
+				SetDefaultValueFromInitializer(newProp, initialValues);
 
 				// different uniforms could end up with the same property name after a postfix is removed
 				//  (like "glow" and "glow_slider")

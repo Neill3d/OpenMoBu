@@ -16,6 +16,7 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 #include <filesystem>
@@ -150,7 +151,17 @@ struct ShaderPropertyScheme
 
 	bool ExportToJSON(const std::filesystem::path& filePath) const;
 
-	int ReflectUniforms(const GLuint programId, bool doPopulatePropertiesFromUniforms);
+	//! values of the uniforms by location, as the program has them right after it's linked.
+	//!  A uniform declared with an initializer (uniform float glow = 60.0;) has its initializer value then, other uniforms are 0
+	using UniformInitialValues = std::unordered_map<GLint, std::array<float, 4>>;
+
+	//! read the initial values of the program uniforms that a property could be made for (float, bool, int, vec2-4)
+	//! NOTE: call it right after the program is linked, before any value is uploaded, a reflection is made again
+	//!  later (on a scene change) when the uniforms already have values of properties
+	static UniformInitialValues ReadUniformInitialValues(const GLuint programId);
+
+	//! @param initialValues - optional, a property made for a uniform takes its default value from there (see ReadUniformInitialValues)
+	int ReflectUniforms(const GLuint programId, bool doPopulatePropertiesFromUniforms, const UniformInitialValues* initialValues = nullptr);
 
 	// make object slot properties for companion uniforms (<name>_object_<field>) that have no active slot uniform
 	void AddImplicitObjectSlots();

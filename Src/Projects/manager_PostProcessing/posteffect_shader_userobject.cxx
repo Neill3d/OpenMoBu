@@ -1110,8 +1110,56 @@ FBProperty* EffectShaderUserObject::GetOrMakeProperty(const ShaderProperty& prop
 	if (!fbProperty)
 	{
 		LOGE("[%s] failed to make a property for %s uniform\n", LongName.AsString(), prop.GetName());
+		return nullptr;
 	}
+
+	// a new property starts with the uniform initializer value (uniform float glow = 60.0;)
+	// NOTE: only a made property, an existing one keeps its value (a value of a scene, a user change)
+	SetInitialPropertyValue(fbProperty, prop);
 	return fbProperty;
+}
+
+void EffectShaderUserObject::SetInitialPropertyValue(FBProperty* fbProperty, const ShaderProperty& prop)
+{
+	// see SetDefaultValueFromInitializer, these properties don't take the uniform value
+	if (prop.HasFlag(PropertyFlag::IsObjectSlot) || prop.HasFlag(PropertyFlag::ConvertWorldToScreenSpace))
+		return;
+
+	const ShaderPropertyValue& defaultValue = prop.GetDefaultValue();
+	const float* data = defaultValue.GetFloatData();
+	const size_t count = defaultValue.GetNumberOfFloats();
+	if (!data || count == 0)
+		return;
+
+	switch (fbProperty->GetPropertyType())
+	{
+	case FBPropertyType::kFBPT_int:
+	{
+		int ivalue = static_cast<int>(data[0]);
+		fbProperty->SetData(&ivalue);
+	} break;
+	case FBPropertyType::kFBPT_bool:
+	{
+		bool bvalue = (data[0] != 0.0f);
+		fbProperty->SetData(&bvalue);
+	} break;
+	case FBPropertyType::kFBPT_double:
+	case FBPropertyType::kFBPT_Vector2D:
+	case FBPropertyType::kFBPT_Vector3D:
+	case FBPropertyType::kFBPT_ColorRGB:
+	case FBPropertyType::kFBPT_Vector4D:
+	case FBPropertyType::kFBPT_ColorRGBA:
+	{
+		double values[4]{ 0.0, 0.0, 0.0, 0.0 };
+		for (size_t i = 0; i < count && i < 4; ++i)
+		{
+			values[i] = static_cast<double>(data[i]);
+		}
+		fbProperty->SetData(values);
+	} break;
+	default:
+		break;
+	}
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////

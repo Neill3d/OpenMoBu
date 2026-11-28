@@ -381,6 +381,8 @@ protected:
 	FBProperty* MakePropertyObjectSlot(const ShaderProperty& prop);
 
 	FBProperty* GetOrMakeProperty(const ShaderProperty& prop);
+	//! a made property takes the default value of the shader property (the uniform initializer, see ShaderPropertyScheme::ReadUniformInitialValues)
+	void SetInitialPropertyValue(FBProperty* fbProperty, const ShaderProperty& prop);
 
 	static void ActionReloadShaders(HIObject pObject, bool value);
 	static void ActionRemoveUnusedProperties(HIObject pObject, bool value);
