@@ -22,6 +22,31 @@ namespace
 {
     const std::filesystem::path SHADER_SIMPLE_VERTEX{ L"GLSL/simple.vsh" };
     const std::filesystem::path SHADER_SIMPLE_FRAGMENT{ L"GLSL/simple.fsh" };
+
+    int GetViewerPaneCount(FBRenderer* pRenderer)
+    {
+#if(PRODUCT_VERSION>=2027)
+        // GetPaneCount is deprecated since 2027
+        switch (pRenderer->GetPanesLayoutMode())
+        {
+        case kFBTwoPanesHorizontal:
+        case kFBTwoPanesVertical:
+            return 2;
+        case kFBThreePanesSplitBottom:
+        case kFBThreePanesSplitLeft:
+        case kFBThreePanesSplitRight:
+        case kFBThreePanesSplitTop:
+            return 3;
+        case kFBFourPanes:
+            return 4;
+        case kFBOnePane:
+        default:
+            return 1;
+        }
+#else
+        return static_cast<int>(pRenderer->GetPaneCount());
+#endif
+    }
 }
 
 #define RENDER_HUD_RECT_TOP				"RectangleTop"
@@ -210,31 +235,7 @@ void PostProcessContextData::PrepareEachPaneCamera()
 
     mSchematicViewIndex = pRenderer->GetSchematicViewPaneIndex();
     
-#if(PRODUCT_VERSION>=2027)
-    switch (pRenderer->GetPanesLayoutMode())
-    {
-    case kFBOnePane:
-        mRenderPaneCount = 1;
-		break;
-    case kFBTwoPanesHorizontal:
-    case kFBTwoPanesVertical:
-        mRenderPaneCount = 2;
-		break;
-    case kFBThreePanesSplitBottom:
-    case kFBThreePanesSplitLeft:
-    case kFBThreePanesSplitRight:
-    case kFBThreePanesSplitTop:
-        mRenderPaneCount = 3;
-        break;
-    case kFBFourPanes:
-        mRenderPaneCount = 4;
-		break;
-    default:
-        mRenderPaneCount = 1;
-    }
-#else
-    mRenderPaneCount = pRenderer->GetPaneCount();
-#endif
+    mRenderPaneCount = GetViewerPaneCount(pRenderer);
     
     for (int i = 0; i < mRenderPaneCount; ++i)
     {
@@ -376,7 +377,7 @@ void PostProcessContextData::PrepareEachPaneContext()
     FBRenderer* pRenderer = system.Renderer;
 
     mSchematicViewIndex = pRenderer->GetSchematicViewPaneIndex();
-    mRenderPaneCount = pRenderer->GetPaneCount();
+    mRenderPaneCount = GetViewerPaneCount(pRenderer);
 
     static const PostEffectContextProxy::Parameters emptyParameters{};
 

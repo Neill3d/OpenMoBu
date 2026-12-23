@@ -335,7 +335,8 @@ void PostEffectContextMoBu::ComputeModelView(FBMatrix& modelViewOut, FBCamera* c
 {
 	// a world transform of the camera without a scale
 	FBMatrix world;
-	camera->GetMatrix(world, kModelRotation, true, pEvaluateInfoIn);
+	// NOTE: FBCamera has its own GetMatrix in 2017-2018 which hides the model one
+	static_cast<FBModel*>(camera)->GetMatrix(world, kModelRotation, true, pEvaluateInfoIn);
 	world[12] = position[0];
 	world[13] = position[1];
 	world[14] = position[2];

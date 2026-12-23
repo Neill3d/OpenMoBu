@@ -27,6 +27,7 @@
 
 #include "Shader_ParticleSystem.h"
 #include "FileUtils.h"
+#include "mobu_logging.h"
 
 #define PARTICLES_EFFECT				"Particles.glslfx"
 #define PREP_SURFACE_COMPUTE_SHADER		"GLSL_CS/prepSurfaceData.glsl"
@@ -69,6 +70,8 @@ static void NVFXMessageCallback(const char* msg)
 /// <summary>
 /// a method to transfer shared library logs into motionbuilder logs output
 /// </summary>
+DEFINE_LOGI;
+
 void LOGE(const char* pFormatString, ...)
 {
 	char buffer[256];

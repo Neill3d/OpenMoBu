@@ -152,7 +152,9 @@ bool PostProcessingManager::Open()
 	application.OnFileMerge.Add(this, (FBCallback)&PostProcessingManager::EventFileMerge);
 	application.OnFileOpen.Add(this, (FBCallback)&PostProcessingManager::EventFileOpen);
 	application.OnFileOpenCompleted.Add(this, (FBCallback)&PostProcessingManager::EventFileOpenComplete);
+#if(PRODUCT_VERSION >= 2018)
 	application.OnOverrideFileOpen.Add(this, (FBCallback)&PostProcessingManager::EventFileOpenOverride);
+#endif
 
 	system.Scene->OnChange.Add(this, (FBCallback)&PostProcessingManager::EventSceneChange);
 
@@ -391,7 +393,9 @@ bool PostProcessingManager::Close()
 	application.OnFileMerge.Remove(this, (FBCallback)&PostProcessingManager::EventFileMerge);
 	application.OnFileOpen.Remove(this, (FBCallback)&PostProcessingManager::EventFileOpen);
 	application.OnFileOpenCompleted.Remove(this, (FBCallback)&PostProcessingManager::EventFileOpenComplete);
+#if(PRODUCT_VERSION >= 2018)
 	application.OnOverrideFileOpen.Remove(this, (FBCallback)&PostProcessingManager::EventFileOpenOverride);
+#endif
 	system.Scene->OnChange.Remove(this, (FBCallback)&PostProcessingManager::EventSceneChange);
 	system.OnVideoFrameRendering.Remove(this, (FBCallback)&PostProcessingManager::OnVideoFrameRendering);
 
@@ -502,12 +506,18 @@ void PostProcessingManager::EventFileOpen(HISender pSender, HKEvent pEvent)
 
 void PostProcessingManager::EventFileOpenOverride(HISender pSender, HKEvent pEvent)
 {
+#if(PRODUCT_VERSION >= 2018)
 	FBEventOverrideFileOpen lEvent(pEvent);
 	SetCurrentFileOpenPath(lEvent.FilePath.AsString());
+#endif
 }
 
 void PostProcessingManager::EventFileOpenComplete(HISender pSender, HKEvent pEvent)
 {
+#if(PRODUCT_VERSION < 2018)
+	// NOTE: there is no OnOverrideFileOpen in 2017, the path is known only after the scene is loaded
+	SetCurrentFileOpenPath(FBApplication::TheOne().FBXFileName.AsString());
+#endif
 	EndSceneChange();
 }
 
