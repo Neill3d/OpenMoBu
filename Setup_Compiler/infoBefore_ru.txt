@@ -1,45 +1,57 @@
 
- == Open MoBu ==
+ == Open MoBu 2027.0 ==
 
  Скрипты и подключаемые модули для Autodesk MotionBuilder.
 
 Поддерживаемые версии
-- 2017, 2018, 2019-2020, 2022, 2023, 2024, 2025
+- 2017, 2018, 2019-2020, 2022, 2023, 2024, 2025, 2026, 2027
+
+Что нового
+- поддержка MotionBuilder 2026 и 2027
+- post processing: пользовательские эффекты на своих GLSL шейдерах
+- post processing: переработаны стандартные эффекты, глубина резкости и маски
+- AA LensCandy от Les Androids Associes: грязь на линзе, глубина резкости
+  с боке, свечение и блики (MotionBuilder 2025 и новее)
+
+Требования
+- Microsoft Visual C++ Runtime, при необходимости устанавливается автоматически
 
 Plugins
 * relation box - Comet's poseReader
 * relation box - ray Intersect, sphere coords
 * relation box - spring
 * relation box - RBF Interpolation
-* relation box - pose transform
-* relation box - pose transform (starting from 2022)
 * relation box - quaternion math
-* device - project Tango
-* device - Connection with a FaceCap iPhone App
+* relation box - pose transform, look rotation (starting from 2019)
+* device - virtual camera / remote control (project Tango tablet)
+* device - connection with OSC based facial stream (FaceCap iPhone App)
 * constraint - attachment
 * constraint - driven
 * constraint - twist rotation extraction
-* manipulator - view camera locker (starting from 2017)
+* manipulator - view camera locker
 * manager - link camera and group visibility
-* manager - auto interpolation patch (starting from 2017)
-* manager - post processing (starting from 2017)
-* manager - references (starting from 2017)
+* manager - post processing
+* manager - references
 * renderer - render colors
 * shader - super dynamic lighting
 * shader - GPU particles
 * texture - texture advanced blends
-* fbx extension references (starting from 2017)
+* fbx extension references
 * solver - auto compute normals
 * tools - blendshape toolkit
 * misc - optical MoCap volume calculator
 
-Scripts\Neill3d
+Scripts\OpenMobu
 - AssignUVSet
-- GlobalSceneRetiming
+- GlobalSceneReTiming
 - MakeCircle
+- ScriptMetahumanRenameHierarchy
 
 Script Startup Tools
+- AA LensCandy, lens effects for post processing (starting from 2025)
 - additive animation tool
+- BVH import/export tool
+- camera and group linking tool
 - post processing tool
 - cleanup manager
 - reference advanced tool
