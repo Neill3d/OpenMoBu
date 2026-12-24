@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Les Androïds Associés
 # SPDX-License-Identifier: BSD-3-Clause (see LICENSE)
 #
-# AA flare types, user effects for Sergei Solokhin's Post Processing plugin (beta_22 or later).
+# AA flare types, user effects for the OpenMoBu Post Processing plugin (2027.0 or later).
 # One effect per type, lit by any number of lights (the "flareLight" list slot, one shader pass per
 # light); stack several on the same post-process for a lens preset. A preset already on the
 # post-process is shared: adding it to another light connects that light to the existing layers.

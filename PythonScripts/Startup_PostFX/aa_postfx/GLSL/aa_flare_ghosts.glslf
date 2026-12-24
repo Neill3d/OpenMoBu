@@ -3,7 +3,7 @@
 // GLSL/src/ and writes GLSL/aa_flare_<type>.glslf (user effects have no #include). Edit here, not
 // in the generated files.
 //
-// Any number of lights per effect, from the "flareLight" list slot (Post Processing plugin, beta_22 or
+// Any number of lights per effect, from the "flareLight" list slot (Post Processing plugin, OpenMoBu 2027.0 or
 // later): the plugin runs the shader once per connected light (iPass), each pass reading the previous
 // one in inputSampler, so every type adds its light on top of the input and never replaces it.
 // The light can be outside the frame: the slot gives its projected position anyway.

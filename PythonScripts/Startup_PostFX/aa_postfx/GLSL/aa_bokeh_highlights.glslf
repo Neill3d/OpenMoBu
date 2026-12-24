@@ -14,7 +14,7 @@
 // on the centre of the block's lit pixels and faded by how much of the block is lit (steady while panning),
 // flagged in alpha (+128) so the gather draws them flat.
 //
-// Temporal smoothing (plugin beta_23: historySampler = this pass's previous output). Small glints
+// Temporal smoothing (historySampler = this pass's previous output). Small glints
 // in the aliased render blink from frame to frame, and each blink pops a whole bokeh sprite. The
 // brightness of each texel is blended with the previous frame at the same place (reprojected through
 // the depth, nearest texel: a bilinear read would spread a light into its neighbours = extra

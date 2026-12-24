@@ -3,8 +3,8 @@
 # Copyright (c) 2026 Les Androïds Associés
 # SPDX-License-Identifier: BSD-3-Clause (see LICENSE)
 #
-# Selective glow for Sergei Solokhin's Post Processing plugin (User Effects; beta_23 or later
-# for mesh glow: user-effect masking, depth-tested masks, emissive in the mask).
+# Selective glow for the OpenMoBu Post Processing plugin (2027.0 or later). Mesh glow uses
+# user-effect masking, depth-tested masks and the emissive in the mask.
 #
 #   AA_GlowSource (1/4 res)  what glows, narrow blur          GLSL/aa_glow_source.glslf
 #   AA_GlowWide   (1/4 res)  source blurred 3x wider          GLSL/aa_glow_blur.glslf
@@ -20,9 +20,9 @@
 # and Mask D Depth Test, so a mesh hidden behind something does not glow through it.
 # AA_Glow.emissive is only an overall multiplier (1).
 #
-# Skinned meshes are masked deformed (checked on beta_24 with a bending skinned tube, 2026-11-29).
+# Skinned meshes are masked deformed (checked with a bending skinned tube, 2026-11-29).
 #
-# Scenes made by the beta_22 version (Fish Eye masking workaround + relation "AA_Glow_Emissive"
+# Scenes made by a pre-release version (Fish Eye masking workaround + relation "AA_Glow_Emissive"
 # averaging the emissive) are converted by upgradeScene(), run on every file open.
 #
 #   from aa_postfx import Glow
@@ -99,11 +99,11 @@ def _setMasking(pPostProcess, pSource, pOn):
     pSource.PropertyList.Find("Masking Channel").Data = MASK_CHANNEL
     lFish = lFind("Fish Eye Use Masking")
     if lFish.Data and lFind("Fish Eye Masking Channel").Data == MASK_CHANNEL and not lFind("Fish Eye").Data:
-        lFish.Data = False      # left by the beta_22 workaround
+        lFish.Data = False      # left by a pre-release workaround
 
 
 def _dropOldEmissive(pGlow):
-    """The beta_22 version drove AA_Glow.emissive with a relation; now it is a plain multiplier."""
+    """A pre-release version drove AA_Glow.emissive with a relation; now it is a plain multiplier."""
     if any(c.Name == RELATION for c in pyfbsdk.FBSystem().Scene.Constraints):
         LensDirt.deleteConstraint(RELATION)
         lEmissive = pGlow.PropertyList.Find("emissive")
@@ -118,7 +118,7 @@ def setMeshes(pMeshes):
         raise RuntimeError("No glow in the scene (or it is still loading)")
     lPP = LensDirt.postProcessOf(lGlow)
     if pMeshes and lPP is not None and lPP.PropertyList.Find("Mask D Depth Test") is None:
-        raise RuntimeError("Mesh glow needs the Post Processing plugin beta_23 or later")
+        raise RuntimeError("Mesh glow needs the Post Processing plugin from OpenMoBu 2027.0 or later")
     lShader = _maskShader(bool(pMeshes))
     for lMesh in glowMeshes():
         if lMesh not in pMeshes:
@@ -137,7 +137,7 @@ def setMeshes(pMeshes):
 
 
 def upgradeScene():
-    """Convert a glow made by the beta_22 version (see the header). Called on file open."""
+    """Convert a glow made by a pre-release version (see the header). Called on file open."""
     lGlow = findGlow()
     if lGlow is not None and any(c.Name == RELATION for c in pyfbsdk.FBSystem().Scene.Constraints):
         try:
@@ -152,14 +152,14 @@ def _blurs():
 
 
 def removeGlow():
-    """Delete the glow, its passes and mask shader (and the relation of a beta_22-version glow)."""
+    """Delete the glow, its passes and mask shader (and the relation of a pre-release glow)."""
     lGlow = findGlow()
     lPP = LensDirt.postProcessOf(lGlow) if lGlow is not None else None
     if lPP is not None:
         lPP.PropertyList.Find("User Effects").DisconnectSrc(lGlow)
         lFind = lPP.PropertyList.Find
         if lFind("Fish Eye Use Masking").Data and lFind("Fish Eye Masking Channel").Data == MASK_CHANNEL                 and not lFind("Fish Eye").Data:
-            lFind("Fish Eye Use Masking").Data = False      # left by the beta_22 workaround
+            lFind("Fish Eye Use Masking").Data = False      # left by a pre-release workaround
     LensDirt.deleteConstraint(RELATION)
     lShader = _maskShader()
     if lShader is not None:

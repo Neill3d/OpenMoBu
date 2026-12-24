@@ -15,7 +15,7 @@
 //
 // Output: rgb = blurred colour, a = how much of it the composite should use.
 //
-// Focus follows the rendering camera (Post Processing plugin, 2026-10-18 build or later):
+// Focus follows the rendering camera (Post Processing plugin, OpenMoBu 2027.0 or later):
 // cameraFocusDistance is resolved like the built-in DOF's "Use Camera DOF Properties" (specific
 // distance, camera interest or focus model), and cameraFocusAngle is the half-width of the sharp
 // zone, as the built-in "Legacy Camera Focus Angle".
@@ -47,8 +47,8 @@ uniform float highlightGain;      // brightness of the highlight bokeh sprites
 uniform int quality;              // grid half-size: (2q+1)^2 samples
 uniform float debugView_flag;     // show the blur: red in front of the focus, green behind
 
-// Full-resolution size, read from the input image. Not iResolution: since the 2026-10 plugin that is
-// this pass's own (half) size, before it was the view size. Works with both.
+// Full-resolution size, read from the input image. Not iResolution: that is
+// this pass's own (half) size.
 vec2 gFullRes;
 float gFocus;
 float gRange;

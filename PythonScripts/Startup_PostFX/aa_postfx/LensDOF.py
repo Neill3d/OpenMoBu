@@ -3,18 +3,18 @@
 # Copyright (c) 2026 Les Androïds Associés
 # SPDX-License-Identifier: BSD-3-Clause (see LICENSE)
 #
-# Bokeh depth of field with a shape image, for Sergei Solokhin's Post Processing plugin
-# (User Effects, 2026-10 build). Replaces the built-in DOF on its post-process.
+# Bokeh depth of field with a shape image, for the OpenMoBu Post Processing plugin
+# (2027.0 or later). Replaces the built-in DOF on its post-process.
 #
 #   AA_BokehDOF_Highlights (1/8 res)  brightest pixel per block + its position   GLSL/aa_bokeh_highlights.glslf
 #   AA_BokehDOF            (1/2 res)  focus + shaped bokeh gather, all settings  GLSL/aa_bokeh_gather.glslf
 #   AA_BokehDOF_Composite  (full res) sharp/blurred blend, in the post chain     GLSL/aa_bokeh_composite.glslf
 #
-# Focus follows the rendering camera through the plugin's camera uniforms (2026-10-18 build or
-# later): its focus distance (specific distance, interest or focus model) and its FocusAngle as
+# Focus follows the rendering camera through the plugin's camera uniforms:
+# its focus distance (specific distance, interest or focus model) and its FocusAngle as
 # the half-width of the sharp zone, like the built-in "Legacy Camera Focus Angle".
 #
-# Temporal smoothing (plugin beta_23 or later): the highlight pass blends each glint with the
+# Temporal smoothing: the highlight pass blends each glint with the
 # previous frame, so glints that blink in the aliased render stop popping whole bokeh sprites.
 # Its "temporal" setting (0 = off) is switched on by enableTemporal(), for new bokeh and, on file
 # open, for scenes that never had it (LensDirt._onFileOpenCompleted).

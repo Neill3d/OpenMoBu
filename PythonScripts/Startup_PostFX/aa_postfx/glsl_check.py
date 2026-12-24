@@ -1,6 +1,6 @@
 """Compile post-processing user-effect shaders offscreen, outside MoBu.
 
-A user effect that fails to compile stops Sergei's whole post chain until
+A user effect that fails to compile stops the whole post chain until
 "Reload Shaders" is pressed, so check here first.
 Usage: python glsl_check.py file.glslf [...]
 """

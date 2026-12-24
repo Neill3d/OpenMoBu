@@ -5,7 +5,7 @@
 //   * scene lights, each laid out like a lens flare: a glow around the light, a band along the
 //     axis light -> frame centre, and ghosts on the opposite side. A light may be off frame.
 // A fixed low-frequency noise breaks the brightness up so it never looks like a clean gradient.
-// The lights come from the effect's "dirtLight" list slot (Post Processing plugin, beta_22 or
+// The lights come from the effect's "dirtLight" list slot (Post Processing plugin, OpenMoBu 2027.0 or
 // later): drop any number of scene lights on it. The plugin runs one pass per light, each reading
 // the previous one, so every pass adds its light's dirt and only pass 0 adds the base level and
 // the glow (with no light there is still that one pass). Scenes saved with the old single slot

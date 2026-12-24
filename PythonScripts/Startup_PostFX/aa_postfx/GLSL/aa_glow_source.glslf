@@ -5,7 +5,7 @@
 //   meshMode on : the pixels of the meshes drawn into the plugin's mask (Glow.py puts them in
 //                 mask D; this effect has Use Masking on, channel D), whatever their brightness,
 //                 so a mesh glows with its own colour, by its own Emissive Factor: the mask's .g
-//                 holds each model's first material Emissive Factor / 4 (plugin beta_23).
+//                 holds each model's first material Emissive Factor / 4.
 
 in vec2 texCoord;
 out vec4 FragColor;

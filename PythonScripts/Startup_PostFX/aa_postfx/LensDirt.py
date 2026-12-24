@@ -3,8 +3,7 @@
 # Copyright (c) 2026 Les Androïds Associés
 # SPDX-License-Identifier: BSD-3-Clause (see LICENSE)
 #
-# "Dirt on lens" for Sergei Solokhin's Post Processing plugin (User Effects with object slots:
-# the 2026-10-18 build or later).
+# "Dirt on lens" for the OpenMoBu Post Processing plugin (2027.0 or later).
 #
 #   AA_LensGlow  (1/4 res)  bright pass + wide blur of the frame          GLSL/aa_lens_glow.glslf
 #   AA_LensDirt             frame + dirt texture * (base + glow + light)  GLSL/aa_lens_dirt.glslf
@@ -68,15 +67,15 @@ def _findPostProcess():
 
 
 def reloadEffect(pEffect):
-    """Press the effect's own "Reload Shader" button (only needed by plugins before 2026-10-14,
-    which left a new effect unloaded until then; harmless after)."""
+    """Press the effect's own "Reload Shader" button (only needed by pre-release plugins,
+    which left a new effect unloaded until then; harmless now)."""
     pEffect.PropertyList.Find("Reload Shader").SetString("1")
 
 
 def _makeEffect(pName, pShader):
     lEffect = pyfbsdk.FBCreateObject("Browsing/Templates/Shading Elements", "User Effect Shader", pName)
     if lEffect is None:
-        raise RuntimeError("This Post Processing plugin has no User Effects (the 2027 build is still the old one).")
+        raise RuntimeError("AA LensCandy needs the Post Processing plugin from OpenMoBu 2027.0 or later.")
     lEffect.PropertyList.Find("Shader File").Data = pShader
     lEffect.PropertyList.Find("Active").Data = True
     return lEffect
@@ -142,7 +141,7 @@ def upgradeScene():
     """Replace effects saved by the first version (relation constraints + hidden properties, before
     the plugin had object slots and camera uniforms) by new ones with the same settings, animation,
     light, dirt map and bokeh shape. An effect loaded from a scene never gains properties for the
-    new uniforms of its shader, so converting in place is not possible. Needs the 2026-10-18 plugin
+    new uniforms of its shader, so converting in place is not possible. Needs the 2027.0 plugin
     or later (recognised by "Remove Unused Properties"); does nothing otherwise."""
     from aa_postfx import LensDOF
 
