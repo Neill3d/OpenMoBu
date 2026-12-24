@@ -17,18 +17,24 @@ multi-pass (`iPass`) and the history sampler.
 ## Requirements
 
 - MotionBuilder 2025+ (Python 3, PySide6).
-- manager_PostProcessing with user effects: list slots + `iPass`, `<name>_object` slots,
-  camera uniforms, `historySampler`, user-effect masking with Mask Depth Test
-  (Sergei's beta_23 build or later). Lens dirt / DOF / flares run without the masking part; Glow on
-  meshes refuses to start without it.
+- The Post Processing plugin (manager_PostProcessing) from OpenMoBu 2027.0 or later.
 - numpy only for the texture generators (`make_*.py`), not inside MotionBuilder.
 
 No other dependency: no custom renderer, no studio pipeline, no external textures.
 
 ## Install and use
 
-Put the `aa_postfx` folder in a directory on MotionBuilder's Python path. Shader and texture paths
-are absolute and saved in the scene, so use the same install path on every machine.
+The OpenMoBu installer includes the package as "AA LensCandy effects", an option of
+"Post Processing FX". For a manual setup, add the folder with `OpenMoBu_PostFX.py` and `aa_postfx`
+to the `MOTIONBUILDER_PYTHON_STARTUP` environment variable and restart MotionBuilder.
+
+Look through a camera with an active post-process, then open the window from the main menu:
+**OpenMoBu > AA LensCandy...**
+
+Shader and texture paths are absolute and saved in the scene, so use the same install path on every
+machine.
+
+From Python:
 
 ```python
 from aa_postfx import LensCandy
@@ -40,7 +46,6 @@ LensDirt.createLensDirt()
 LensDOF.createLensDOF()
 Glow.createGlow()                     # selected meshes glow, else the frame highlights
 Flares.createPreset("Blue Streak")    # selected light, else the first scene light; see Flares.PRESETS
-LensDirt.watchLights()                # optional, once at startup: housekeeping on file open
 ```
 
 Effects load asynchronously (a QTimer waits for the plugin to create the uniform properties), so a
@@ -59,8 +64,8 @@ camera using the post-process must be drawn in a viewer.
 
 - Preset names are descriptive; the looks were tuned by eye against reference footage of real lenses.
 - Keep the post-process "Generate MipMaps" off (the output goes black with user effects).
-- Parts of the Python convert scenes made by earlier versions of these effects (`upgradeScene`);
-  on new scenes they do nothing.
+- `upgradeScene` and `LensDirt.watchLights` only convert scenes made before the first public release;
+  new scenes don't need them.
 
 ## License
 

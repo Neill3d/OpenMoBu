@@ -1,3 +1,4 @@
+[![Downloads](https://img.shields.io/github/downloads/neill3d/openmobu/2027.0/total.svg)](https://github.com/neill3d/openmobu/releases/tag/2027.0)
 [![Downloads](https://img.shields.io/github/downloads/neill3d/openmobu/2024/total.svg)](https://github.com/neill3d/openmobu/releases/tag/2024)
 [![Downloads](https://img.shields.io/github/downloads/neill3d/openmobu/2022/total.svg)](https://github.com/neill3d/openmobu/releases/tag/2022)
 [![Downloads](https://img.shields.io/github/downloads/neill3d/openmobu/2019.1/total.svg)](https://github.com/neill3d/openmobu/releases/tag/2019.1)
