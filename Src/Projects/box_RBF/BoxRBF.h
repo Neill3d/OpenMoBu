@@ -12,10 +12,6 @@
 //--- SDK include
 #include <fbsdk/fbsdk.h>
 
-// C++
-#include <chrono>
-#include <vector>
-
 //--- Registration defines
 #define	BOXRBF3__CLASSNAME		BoxRBF3
 #define BOXRBF3__CLASSSTR		"BoxRBF3"
@@ -74,9 +70,13 @@ protected:
 protected:
 
 	int								m_NumberOfTargets;
-	std::vector<double>				m_Vecs;
 
 	virtual const int GetPlugDim() const { return 3; }
+
+	//! Prepare a pose or a target value in place, returns false when the value can't be used.
+	virtual bool PrepareInput(double* value, double scale) const;
+	//! Distance between two prepared values.
+	virtual double CalcDistance(const double* a, const double* b) const;
 
 };
 
@@ -88,13 +88,11 @@ class BoxRBF4 : public BoxRBF3
 	//--- box declaration.
 	FBBoxDeclare(BoxRBF4, BoxRBF3);
 
-public:
-
-	//! Overloaded FBBox real-time evaluation function.
-	virtual bool AnimationNodeNotify(FBAnimationNode* pAnimationNode, FBEvaluateInfo* pEvaluateInfo) override;
-
 protected:
 	const int GetPlugDim() const override { return 4; }
+
+	bool PrepareInput(double* value, double scale) const override;
+	double CalcDistance(const double* a, const double* b) const override;
 };
 
 

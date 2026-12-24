@@ -9,8 +9,7 @@
 //--- Class declaration
 #include "BoxRBF.h"
 
-// Eigen
-#include <Eigen/Dense>
+#include "RBFSolver.h"
 
 //--- Registration defines
 #define BOXRBF3__CLASS		BOXRBF3__CLASSNAME
@@ -42,17 +41,6 @@ FBRegisterBox(	BOXRBF4__NAME,				// Unique name to register box.
 				BOXRBF4__DESC,			// Box long description.
 				FB_DEFAULT_SDK_ICON);	// Icon filename (default=Open Reality icon)
 
-
-namespace internal
-{
-	double quatDist01(const Eigen::Quaterniond& a, const Eigen::Quaterniond& b) {
-		double d = std::abs(a.dot(b));              // handle q ~ -q
-		d = std::min(1.0, std::max(-1.0, d));       // clamp
-		const double ang = 2.0 * std::acos(d);      // [0..pi]
-		constexpr double M_PI{ 3.14159265358979323846 };
-		return ang / M_PI;                          // normalize to [0..1]
-	}
-};
 
 const char * FBPropertyBaseEnum<EFunctionType>::mStrings[] = {
 	"Linear",
@@ -155,109 +143,108 @@ bool BoxRBF3::FBCreate()
  ************************************************/
 bool BoxRBF3::AnimationNodeNotify(FBAnimationNode* pAnimationNode, FBEvaluateInfo* pEvaluateInfo)
 {
-	using namespace internal;
-
-	double	input[4];	// Transferring vector
-	double targets[MAX_NUMBER_OF_TARGETS][4];
-	double radii[MAX_NUMBER_OF_TARGETS];
-	bool	lStatus;	// Status of input node
+	// Read from properties
 
 	double height, sigma, scale;
-
-	// Read from properties
 
 	const int ftype = FunctionType.AsInt();
 	Height.GetData(&height, sizeof(double), pEvaluateInfo);
 	Sigma.GetData(&sigma, sizeof(double), pEvaluateInfo);
 	Scale.GetData(&scale, sizeof(double), pEvaluateInfo);
 
-	constexpr double scaleFactor = 0.001;
+	constexpr double SIGMA_FACTOR{ 0.001 };
 
 	height *= 0.001;
-	sigma *= scaleFactor;
+	sigma *= SIGMA_FACTOR;
 	scale *= 0.01;
 
-	for (int i = 0; i < MAX_NUMBER_OF_TARGETS; ++i)
-	{
-		radii[i] = sigma;
-	}
+	const bool useGlobalSigma = UseGlobalSigma;
 
 	// Read the data from the input node
 
-	lStatus = m_Pose->ReadData( input, pEvaluateInfo );
-
-	// If the read was not from a dead node.
-	if (!lStatus)
+	double pose[4]{ 0.0 };
+	if (!m_Pose->ReadData(pose, pEvaluateInfo) || !PrepareInput(pose, scale))
 	{
 		return false;
 	}
 
-	constexpr int dim = 3;
-	Eigen::VectorXd inputVec(dim);
-	inputVec << input[0], input[1], input[2];
+	// collect connected targets, slots keeps a connector index of each one
 
-	// compute connected targets
+	double targets[MAX_NUMBER_OF_TARGETS][4]{};
+	double radii[MAX_NUMBER_OF_TARGETS]{};
+	int slots[MAX_NUMBER_OF_TARGETS]{};
 	int count = 0;
 
 	for (int i = 0; i < m_NumberOfTargets; ++i)
 	{
-		if (m_Targets[i] && m_Targets[i]->ReadData(targets[count], pEvaluateInfo))
+		if (!m_Targets[i] || !m_Targets[i]->ReadData(targets[count], pEvaluateInfo)
+			|| !PrepareInput(targets[count], scale))
 		{
-			count += 1;
+			continue;
 		}
 
-		if (m_Radii[i])
+		// a target without a connected radius uses the global sigma
+		radii[count] = sigma;
+
+		double radius = 0.0;
+		if (!useGlobalSigma && m_Radii[i] && m_Radii[i]->ReadData(&radius, pEvaluateInfo))
 		{
-			m_Radii[i]->ReadData(&radii[i], pEvaluateInfo);
+			radii[count] = radius * SIGMA_FACTOR;
 		}
+
+		slots[count] = i;
+		count += 1;
 	}
-		
+
 	if (count == 0)
 	{
 		return false;
 	}
 
-	// Initialize weights and solutions eigenlib vectors
-	using RowMat = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-	Eigen::Map<RowMat, 0> targetsVec(targets[0], count, dim);	
-	Eigen::Map<Eigen::VectorXd> radiiVec(radii, count);
-	Eigen::VectorXd wvec(count);
-	
-	auto fn_calcDist = [](const auto& v1, const auto& v2) -> double {
-		return (v1 - v2).norm();
-	};
+	// kernels of the targets and of the pose
 
-	// pre-normalize pose input vector
-	inputVec *= scale;
-	// Pre-normalize targets outside the loop
-	targetsVec *= scale;
-	
-	Eigen::VectorXd weights(count);
+	RBFSolver::Matrix kernels(count, count);
+	RBFSolver::Vector poseKernels(count);
+	RBFSolver::Vector poseDistances(count);
 
 	for (int i = 0; i < count; ++i)
 	{
-		const double d = fn_calcDist(inputVec, targetsVec.row(i));
-		const double r = (UseGlobalSigma) ? sigma : scaleFactor * radiiVec[i];
-		double val = RBF(d, height, r, ftype); // use local radius for each target instead of global sigma
-		if (val < 1e-4) val = 0.0;
-		
-		weights[i] = val;
+		for (int j = 0; j < count; ++j)
+		{
+			kernels(i, j) = RBF(CalcDistance(targets[i], targets[j]), height, radii[i], ftype);
+		}
+
+		poseDistances[i] = CalcDistance(pose, targets[i]);
+		poseKernels[i] = RBF(poseDistances[i], height, radii[i], ftype);
 	}
 
-	// normalize weights
-	double sum = weights.sum();
-	if (sum > 1e-12) weights /= sum;
+	RBFSolver::Vector weights;
+	double sum = RBFSolver::Solve(kernels, poseKernels, poseDistances, weights);
 
 	// Output
-	
+
 	for (int i = 0; i < count; ++i)
 	{
-		m_OutScale[i]->WriteData(&weights[i], pEvaluateInfo);
+		m_OutScale[slots[i]]->WriteData(&weights[i], pEvaluateInfo);
 	}
 
 	m_OutInterpolate->WriteData(&sum, pEvaluateInfo);
 	AnimationNodesOutDisableIfNotWritten(pEvaluateInfo);
 	return true;
+}
+
+bool BoxRBF3::PrepareInput(double* value, double scale) const
+{
+	for (int i = 0; i < 3; ++i)
+	{
+		value[i] *= scale;
+	}
+	return true;
+}
+
+double BoxRBF3::CalcDistance(const double* a, const double* b) const
+{
+	return (Eigen::Map<const Eigen::Vector3d>(a) - Eigen::Map<const Eigen::Vector3d>(b)).norm();
 }
 
 double BoxRBF3::RBF(double input, double height, double sigma, int ftype) const
@@ -271,13 +258,12 @@ double BoxRBF3::RBF(double input, double height, double sigma, int ftype) const
 
 	case EFunctionType::eGaussian:
 		return std::exp(-(input * input) / (sigma * sigma));
-		//return height * exp(-(input * input / 2.0 * sigma * sigma));
 
 	case EFunctionType::eMultiquadratic:
-		return height * pow((input * input + sigma * sigma), 0.5);
+		return height * std::sqrt(input * input + sigma * sigma);
 
 	case EFunctionType::eInverseMultiquadratic:
-		return height * pow((input * input + sigma * sigma), -0.5);
+		return height / std::sqrt(input * input + sigma * sigma);
 
 	default:
 		return 0;
@@ -287,130 +273,28 @@ double BoxRBF3::RBF(double input, double height, double sigma, int ftype) const
 //////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Quaternion implementation (Vector4)
 
-bool BoxRBF4::AnimationNodeNotify(FBAnimationNode* pAnimationNode, FBEvaluateInfo* pEvaluateInfo)
+bool BoxRBF4::PrepareInput(double* value, double /*scale*/) const
 {
-	using namespace internal;
+	// NOTE: Data Scale is not used, a distance between rotations is already in 0..1 range
+	Eigen::Map<Eigen::Vector4d> quat(value);
 
-	double	input[4];	// Transferring vector
-	double targets[MAX_NUMBER_OF_TARGETS][4];
-	double radii[MAX_NUMBER_OF_TARGETS];
-	bool	lStatus;	// Status of input node
-
-	double height, sigma, scale;
-
-	// Read from properties
-
-	const int ftype = FunctionType.AsInt();
-	Height.GetData(&height, sizeof(double), pEvaluateInfo);
-	Sigma.GetData(&sigma, sizeof(double), pEvaluateInfo);
-	Scale.GetData(&scale, sizeof(double), pEvaluateInfo);
-
-	height *= 0.001;
-	sigma *= 0.001;
-	scale *= 0.01;
-
-	for (int i=0; i<MAX_NUMBER_OF_TARGETS; ++i)
+	const double length = quat.norm();
+	if (!(length > 1e-8))
 	{
-		radii[i] = sigma;
+		return false; // not a rotation
 	}
 
-	// Read the data from the input node
-
-	lStatus = m_Pose->ReadData(input, pEvaluateInfo);
-
-	// If the read was not from a dead node.
-	if (!lStatus)
-	{
-		return false;
-	}
-
-	constexpr int dim = 4;
-	Eigen::VectorXd inputVec(dim);
-	inputVec << input[0], input[1], input[2], input[3];
-
-	// compute connected targets
-	int count = 0;
-
-	for (int i = 0; i < m_NumberOfTargets; ++i)
-	{
-		if (m_Targets[i] && m_Targets[i]->ReadData(targets[count], pEvaluateInfo))
-		{
-			count += 1;
-		}
-
-		if (m_Radii[i])
-		{
-			m_Radii[i]->ReadData(&radii[i], pEvaluateInfo);
-		}
-	}
-
-	if (count == 0)
-	{
-		return false;
-	}
-
-	// Build eigenlib matrix
-	Eigen::MatrixXd A(count, count); // NxN
-
-	// Initialize weights and solutions eigenlib vectors
-	using RowMat = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-	using Stride = Eigen::Stride<Eigen::Dynamic, Eigen::Dynamic>;
-	Eigen::Map<RowMat, 0, Stride> targetsVec(targets[0], count, dim, Stride(4, 1));
-	Eigen::Map<Eigen::VectorXd> radiiVec(radii, count);
-	Eigen::VectorXd wvec(count);
-
-	auto fn_calcDist = [dim](const auto& v1, const auto& v2) -> double 
-	{	
-		const Eigen::Quaterniond quat1(v1[3], v1[0], v1[1], v1[2]);
-		const Eigen::Quaterniond quat2(v2[3], v2[0], v2[1], v2[2]);
-		return quatDist01(quat1, quat2);
-	};
-
-	// RBF kernel on pose distance
-	for (int i = 0; i < count; ++i)
-	{
-		Eigen::Vector4d vec = targetsVec.row(i);
-		const double r = (UseGlobalSigma) ? sigma : radiiVec[i] * 0.001;
-		for (int j = 0; j < count; ++j)
-		{
-			Eigen::Vector4d jvec = targetsVec.row(j);
-			double val = RBF(fn_calcDist(vec, jvec), height, r, ftype);
-
-			A(i, j) = val;
-		}
-	}
-
-	//
-	// regularization for stability (optional, can cause bias if too large). Uncomment and adjust lambda if you encounter instability issues.
-	//constexpr double lambda = 1e-8;              // start tiny; increase if still unstable
-	//A.diagonal().array() += lambda;
-
-	// Solve linear system with colPivHouseholderQr()
-	// W = A^{-1} (conceptually). Each column k corresponds to coefficients for weight_k.
-	Eigen::MatrixXd I = Eigen::MatrixXd::Identity(count, count);
-	Eigen::MatrixXd W = A.colPivHouseholderQr().solve(I);
-
-	Eigen::VectorXd Phi(count);
-	for (int i = 0; i < count; ++i)
-	{
-		const double r = (UseGlobalSigma) ? sigma : radiiVec[i] * 0.001;
-		Phi[i] = RBF(fn_calcDist(inputVec, targetsVec.row(i)), height, r, ftype);
-	}
-
-	Eigen::VectorXd weights = W.transpose() * Phi;
-
-	// normalize weights
-	double sum = weights.sum();
-	if (sum > 1e-12) weights /= sum;
-
-	// Output
-
-	for (int i = 0; i < count; ++i)
-	{
-		m_OutScale[i]->WriteData(&weights[i], pEvaluateInfo);
-	}
-
-	m_OutInterpolate->WriteData(&sum, pEvaluateInfo);
-	AnimationNodesOutDisableIfNotWritten(pEvaluateInfo);
+	quat /= length;
 	return true;
+}
+
+double BoxRBF4::CalcDistance(const double* a, const double* b) const
+{
+	// an angle between rotations, 180 degrees is 1.0. The same rotation could be stored as q or -q
+	constexpr double PI{ 3.14159265358979323846 };
+
+	// NOTE: both FBQuaternion and Eigen keep the components as x, y, z, w
+	const Eigen::Map<const Eigen::Quaterniond> qa(a);
+	const Eigen::Map<const Eigen::Quaterniond> qb(b);
+	return qa.angularDistance(qb) / PI;
 }
