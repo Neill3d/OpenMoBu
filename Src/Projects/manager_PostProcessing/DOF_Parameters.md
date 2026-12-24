@@ -30,7 +30,7 @@ These parameters define where the in-focus region sits in the scene and how wide
 | **Focal Range** | 4.0 | > 0 | Half-width of the in-focus zone in scene units, for the focus band model: objects within ±(the band) of the focal distance are sharp. Ignored by the camera lens model; replaced by the camera Focus Angle in the legacy model. |
 | **Circle of confusion** | 3.0 | 0.1 – 10.0 | Circle of confusion in units of 0.01 mm (3.0 = 0.03 mm, standard 35 mm film). It scales the band width: above 3.0 the in-focus zone gets wider, below 3.0 narrower, and at 3.0 Focal Range is used as is. Also a factor of the legacy model; ignored by the camera lens model. |
 
-> **Focus band model:** the in-focus band is `Focal Range × (Circle of confusion / 3.0)`. Outside the band the blur grows as `(|depth − focus| − band) / band`, eased with a smoothstep, reduced by 15 % behind the focal plane, scaled by the aperture (see F-Stop) and shaped with a power of 1.35, so the transition is never a hard cut.
+> **Focus band model:** the in-focus band is `Focal Range × (Circle of confusion / 3.0)`. Outside the band the blur grows as `(|depth − focus| − band) / band`, eased with a smoothstep, reduced by 15 % behind the focal plane, scaled by the aperture (see F-Stop) and shaped with a power of 1.35, so the transition is never a hard cut. At f/1.4 the foreground reaches the full blur, and the background about 80 % of it.
 
 ---
 
@@ -38,8 +38,8 @@ These parameters define where the in-focus region sits in the scene and how wide
 
 | UI Name | Default | Range | Description |
 |---|---|---|---|
-| **F-Stop** | 1.4 | 1.0 – 22.0, clamped | Lens aperture as an f-number. The blur amount is scaled by `1.4 / F-Stop`: at f/1.4 the blur reaches its full amount, at f/22 it stays about 16 times weaker and may never reach the maximum. Used by all three models. |
-| **Blur Radius** | 15.0 | 1.0 – 60.0 | Step between rings of the bokeh kernel, in pixels at full blur. The kernel reaches up to **Ring count × Blur Radius** pixels (60 px with the defaults), plus up to 25 % with Noise. In the camera lens model it is the largest reach of a ring, so a lens blur wider than that is clamped. The legacy model sets it to 1.0 and ignores the property. |
+| **F-Stop** | 1.4 | 1.0 – 22.0, clamped | Lens aperture as an f-number: a higher value gives less blur. Used by all three models. **Focus band:** scaled by `1.4 / F-Stop` before the power of 1.35, so f/1.4 gives the full amount and at f/22 the strongest blur is about 40 times weaker. **Camera lens:** the blur width is scaled by `1.4 / F-Stop`, about 16 times narrower at f/22. **Legacy:** scaled by `1 / F-Stop`. |
+| **Blur Radius** | 15.0 | 1.0 – 60.0 | Step between rings of the bokeh kernel, in pixels at full blur. The kernel reaches up to **Ring count × Blur Radius** pixels (60 px with the defaults, about 48 px for the background in the focus band model), plus up to 25 % with Noise. In the camera lens model it is the largest reach of a ring, so a lens blur wider than that is clamped. The legacy model sets it to 1.0 and ignores the property. |
 
 ---
 
@@ -54,7 +54,7 @@ Higher values produce smoother, rounder bokeh at the cost of GPU time. Use low v
 
 > Total taps per pixel = `Samples × Rings × (Rings + 1) / 2`. With Samples = 4 and Ring count = 4 that is 40 taps. Each tap also reads the depth, and every pixel reads 4 more depth taps to look at its neighbours.
 >
-> A pixel whose own blur and its neighbours' blur are all below 0.01 skips the sampling.
+> A pixel also takes 15 % of the difference to its most blurred neighbour (3 pixels away), which softens the border between sharp and blurred areas. A pixel whose own blur and its neighbours' blur are all below 0.01 skips the sampling.
 
 ---
 
@@ -84,7 +84,7 @@ Controls the look of bright out-of-focus highlights (specular spots, light sourc
 
 | UI Name | Default | Description |
 |---|---|---|
-| **Blur Foreground** | On | When on, objects in front of the focal plane are blurred as well. When off, every pixel closer than the focal distance stays sharp and only the background is blurred. |
+| **Blur Foreground** | On | When on, objects in front of the focal plane are blurred as well. When off, every pixel closer than the focal distance stays sharp, up to the edges of an object, and only the background is blurred. Colours of a sharp object can still spread into the blurred background next to it. |
 
 ---
 
@@ -95,7 +95,7 @@ The focus distance comes from one of the sources below. **Use Focus Point** is a
 | Priority | UI Name | Default | Description |
 |---|---|---|---|
 | 1 (shader) | **Use Focus Point** | Off | The focus distance is the scene depth under **Focus Point**, read every frame, so the effect re-focuses on whatever is under that point. It replaces only the focus distance: the blur model and its other values stay as they are. |
-| — | **Focus Point** | (50, 50) | Screen position of the focus point, in percent of the view (0 – 100 on each axis, (50, 50) is the centre). Only used when Use Focus Point is on. |
+| — | **Focus Point** | (50, 50) | Screen position of the focus point, in percent of the view (0 – 100 on each axis, (0, 0) is the bottom left corner and (50, 50) is the centre). Only used when Use Focus Point is on. |
 | 2 | **Use Camera DOF Properties** | Off | The focus distance is the scene camera's own focus distance, from its **Focus Distance Source**: the view depth of the camera interest, of the focus model, or **Focus Specific Distance**. It also switches the blur to a camera model (see [Camera DOF](#camera-dof)). Takes precedence over Auto Focus and the static Focal Distance. |
 | 3 | **Auto Focus** | Off | With a **Focus Object** assigned, the focus distance is the view depth of that object, evaluated every frame, so the DOF follows an animated object. Ignored when Use Camera DOF Properties is on. |
 | — | **Focus Object** | — | A scene model whose position drives Auto Focus. It takes one model. |
@@ -122,7 +122,7 @@ In both camera models F-Stop still scales the blur, and Blur Radius (in the lens
 
 | UI Name | Description |
 |---|---|
-| **Depth Of Field Use Masking** | Protects areas from the effect with a mask. Masked areas (the mask's R channel) are blended back to the unblurred colour. The global **Enable Masking For All Effects** setting turns masking on as well. |
+| **Depth Of Field Use Masking** | Protects areas from the effect with a mask. Masked areas (the mask's R channel) are blended back to the unblurred colour. The global **Enable Masking For All Effects** setting turns masking on as well. Both need the main **Use Masking** switch (on by default) and at least one masked object in the scene. |
 | **Depth Of Field Masking Channel** | Which mask (A, B, C or D) the effect uses. The selected mask is bound for the effect, and the shader reads its R channel. |
 
 ---
@@ -152,7 +152,7 @@ The DOF has no clip properties of its own. It uses the shared post-processing **
 | **Debug Blur Value** | Off | Replaces the output with the computed blur amount in grayscale: white = full blur, black = in focus. Useful to tune the focus values before looking at the bokeh. |
 | **Debug Show Focus** | Off | Tints the blurred image: orange where it is in focus or close to it, blue in the transition zone. |
 | **Debug Camera Far Dist** | — | Button: checks the far plane of the current pane camera and warns when it is too large for the effect. |
-| **Fix Camera Settings** | — | Button: for the current pane camera, or for all cameras connected to the post-processing settings, sets the far plane to the reset value and turns off the camera's own real-time motion blur, accumulation buffer, anti-aliasing, depth of field and interactive mode. The reset value is 99999.9 unless `Far Plane Reset Value` is set in `PostProcessing.txt`. |
+| **Fix Camera Settings** | — | Button: asks which cameras to fix, **Current** (the current pane camera) or **All Conn** (the cameras connected to the post-processing settings, or **every camera in the scene** when none is connected). System cameras are skipped. It sets the far plane to the reset value and turns off the camera's own real-time motion blur, accumulation buffer, anti-aliasing, depth of field and interactive mode. The reset value is 99999.9 unless `Far Plane Reset Value` is set in `PostProcessing.txt`. |
 | **Reset DOF** | — | Button: sets the DOF properties back to defaults, then applies the `Depth Of Field` section of `PostProcessing.txt`. Note that it uses Samples = 3 and Ring count = 12, unlike a new post-processing object (4 and 4). |
 
 The depth is linearized with the camera near and far planes, so a very large far plane loses depth precision and the focus gets unstable. Check it with **Debug Camera Far Dist**.

@@ -190,7 +190,7 @@ float LensBlurFactor(float depth, float fDepth, float apertureScale)
 	return clamp(reach / max(float(rings) * blurRadius, 1e-4), 0.0, 1.0);
 }
 
-// a blur amount in 0..1 (without a shaping of a band model) of a depth, used to look at neighbours and samples
+// a blur amount (without a shaping of a band model) of a depth, used to weight samples
 float RawBlurFactor(float depth, float fDepth, float focusBand, float apertureScale)
 {
 	if (legacyFocusAngle > 0.0)
@@ -204,13 +204,48 @@ float RawBlurFactor(float depth, float fDepth, float focusBand, float apertureSc
 	return max(abs(depth - fDepth) - focusBand, 0.0) / focusBand * apertureScale;
 }
 
+bool IsSharpForeground(float depth, float fDepth)
+{
+	return (blurForeground == 0.0 && depth < fDepth);
+}
+
+// a final blur amount in 0..1 of a depth, the same for a center pixel and for its neighbours
+float BlurFactor(float depth, float fDepth, float focusBand, float apertureScale)
+{
+	if (IsSharpForeground(depth, fDepth))
+	{
+		return 0.0;
+	}
+	if (legacyFocusAngle > 0.0)
+	{
+		// original thin lens model, focal range is a camera focus angle
+		return LegacyBlurFactor(depth, fDepth);
+	}
+	if (useLensBlur > 0.0)
+	{
+		// lens model of the MotionBuilder camera DOF
+		return LensBlurFactor(depth, fDepth, apertureScale);
+	}
+
+	// outside this band blur starts increasing
+	float delta = depth - fDepth;
+	float rawBlur = max(abs(delta) - focusBand, 0.0) / focusBand;
+	float blur = smoothstep(0.0, 1.0, rawBlur);
+
+	// optional: slightly gentler background blur growth
+	if (delta > 0.0)
+	{
+		blur *= 0.85;
+	}
+
+	blur *= apertureScale;
+	return pow(clamp(blur, 0.0, 1.0), 1.35);
+}
+
 void main()
 {
 	float width = gResolution.x; //texture width
 	float height = gResolution.y; //texture height
-	float focalLength = focalRange; //focal length in mm
-	bool useLegacy = (legacyFocusAngle > 0.0);
-	bool useLens = (useLensBlur > 0.0) && !useLegacy;
 
 	if (texCoord.y < upperClip || texCoord.y > lowerClip)
 	{
@@ -241,11 +276,6 @@ void main()
 	//
 	//dof blur factor calculation
 	
-	float blur = 0.0;
-	float delta = depth - fDepth;
-
-	float absDelta = abs(delta);
-
 	// CoC scales the in-focus zone width.
 	// 0.03mm is standard 35mm film — at that value focusBand is unchanged.
 	// Larger CoC (looser tolerance) → wider in-focus zone → blur starts further out.
@@ -258,39 +288,8 @@ void main()
 	float refAperture = 1.4;
 	float apertureScale = refAperture / max(fstop, 1e-4);
 
-	if (useLegacy)
-	{
-		// original thin lens model, focal range is a camera focus angle
-		blur = LegacyBlurFactor(depth, fDepth);
-	}
-	else if (useLens)
-	{
-		// lens model of the MotionBuilder camera DOF
-		blur = LensBlurFactor(depth, fDepth, apertureScale);
-	}
-	else
-	{
-		// outside this band blur starts increasing
-		float rawBlur = max(absDelta - focusBand, 0.0) / focusBand;
-		blur = smoothstep(0.0, 1.0, rawBlur);
+	float blur = BlurFactor(depth, fDepth, focusBand, apertureScale);
 
-		// optional: slightly gentler background blur growth
-		if (delta > 0.0)
-		{
-			blur *= 0.85;
-		}
-
-		blur *= apertureScale;
-		blur = pow(clamp(blur, 0.0, 1.0), 1.35);
-	}
-
-	if (blurForeground == 0.0 && delta < 0.0)
-	{
-		blur = 0.0;
-	}
-
-	blur = clamp(blur, 0.0, 1.0);
-	
 	if (debugBlurValue > 0.0)
 	{
 		vec4 outColor2 = vec4(blur, blur, blur, 1.0);
@@ -309,11 +308,14 @@ void main()
 		vec2(0.0, texelSize.y * probeRadius),
 		vec2(0.0, -texelSize.y * probeRadius)
 	);
-	for (int k = 0; k < 4; ++k)
+	// a sharp foreground doesn't take a blur of the background behind it
+	if (!IsSharpForeground(depth, fDepth))
 	{
-	    float nd = ComputeDepth(texCoord + probeOffsets[k]);
-	    float nb = RawBlurFactor(nd, fDepth, focusBand, apertureScale);
-	    maxNeighborBlur = max(maxNeighborBlur, clamp(nb, 0.0, 1.0));
+		for (int k = 0; k < 4; ++k)
+		{
+			float nd = ComputeDepth(texCoord + probeOffsets[k]);
+			maxNeighborBlur = max(maxNeighborBlur, BlurFactor(nd, fDepth, focusBand, apertureScale));
+		}
 	}
 
 	float spreadBlur = blur + (maxNeighborBlur - blur) * 0.15;
