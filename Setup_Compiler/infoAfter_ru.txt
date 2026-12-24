@@ -1,5 +1,9 @@
 
- Плагины были успешно установлены. Надеюсь, что окажутся полезными для Вас.
+ OpenMoBu успешно установлен. Надеюсь, что он окажется полезным для Вас!
+
+ Перезапустите MotionBuilder, чтобы загрузить плагины и скрипты.
+
+ Если установлен AA LensCandy, откройте его из главного меню: OpenMoBu > AA LensCandy...
 
  По вопросам, пожеланиям и предложениям, пишите.
 
@@ -7,3 +11,5 @@
   С уважением, Сергей Солохин (Neill3d)
 
   OpenMoBu homepage: https://github.com/Neill3d/OpenMoBu
+  Документация: https://openmobu.gitbook.io
+  Discord: https://discord.gg/EU5E2p9VCf

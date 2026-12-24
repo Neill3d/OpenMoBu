@@ -1,9 +1,15 @@
 
- Plugins are succesfully installed. Hope they'll be usefull for you!
+ OpenMoBu is successfully installed. Hope you'll find it useful!
 
- For any questions and suggestions, feel free to ask. 
+ Please restart MotionBuilder to load the plugins and scripts.
+
+ If AA LensCandy is installed, open it from the main menu: OpenMoBu > AA LensCandy...
+
+ For any questions and suggestions, feel free to ask.
 
 ---
   Best regards, Sergei Solokhin (Neill3d)
 
   OpenMoBu homepage: https://github.com/Neill3d/OpenMoBu
+  Documentation: https://openmobu.gitbook.io
+  Discord: https://discord.gg/EU5E2p9VCf

@@ -1,7 +1,7 @@
 
 /** \file   postprocessing_manager.cxx
 
-	Sergei <Neill3d> Solokhin 2018
+	Sergei <Neill3d> Solokhin 2018-2026
 
 	GitHub page - https://github.com/Neill3d/OpenMoBu
 	Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/master/LICENSE
@@ -10,9 +10,15 @@
 
 //--- Class declaration
 #include <Windows.h>
+#include <filesystem>
+#include <shared_mutex>
+#include <vector>
 #include "postprocessingmanager.h"
-
+#include "posteffect_contextmobu.h"
+#include "posteffect_shader_userobject.h"
 #include "postprocessing_helper.h"
+#include "shaderproperty_generation.h"
+#include "gl_texture_trace.h"
 
 //--- Registration defines
 #define POSTPROCESSING_MANAGER__CLASS POSTPROCESSING_MANAGER__CLASSNAME
@@ -26,8 +32,8 @@ FBRegisterCustomManager(POSTPROCESSING_MANAGER__CLASS);         // Manager class
 #define RENDER_HUD_RECT_BOTTOM			"RectangleBottom"
 
 // track the state of OpenGL viewport context
-HGLRC	PostProcessingManager::gCurrentContext = 0;
-std::map<HGLRC, PostProcessContextData*>	PostProcessingManager::gContextMap;
+std::map<HGLRC, std::unique_ptr<PostProcessContextData>>	PostProcessingManager::gContextMap;
+static std::shared_mutex gContextMapMutex;
 
 PostProcessingManager *gManager = nullptr;
 
@@ -65,8 +71,8 @@ void DebugOGL_Callback(GLenum source, GLenum type, GLuint id, GLenum severity, G
 {
 	if (type == GL_DEBUG_TYPE_ERROR)
 	{
-		FBTrace(">> ERROR!\n");
-		FBTrace("debug message - %s\n", message);
+		LOGE(">> ERROR!\n");
+		LOGE("debug message - %s\n", message);
 	}
 }
 
@@ -80,9 +86,6 @@ bool PostProcessingManager::FBCreate()
 	//
 	FBProfiling_SetupTaskCycle(PostProcessRenderer);
 
-	mEnterId = 0;
-	mFrameId = 0;
-	
 	gManager = this;
 
 	mLastSendTimeSecs = 0.0;
@@ -115,6 +118,7 @@ bool PostProcessingManager::FBCreate()
 void PostProcessingManager::FBDestroy()
 {
     // Free any user memory here.
+	gManager = nullptr;
 }
 
 
@@ -131,24 +135,68 @@ bool PostProcessingManager::Init()
 	glDebugMessageCallback(DebugOGL_Callback, nullptr);
 #endif
 
+	LoadShaderTextInsertions();
     return true;
 }
 
 bool PostProcessingManager::Open()
 {
-	mApplication.OnFileNewCompleted.Add(this, (FBCallback)&PostProcessingManager::EventFileNew);
-	mApplication.OnFileOpen.Add(this, (FBCallback)&PostProcessingManager::EventFileOpen);
-	mApplication.OnFileOpenCompleted.Add(this, (FBCallback)&PostProcessingManager::EventFileOpenComplete);
+	LOGV("PostProcessing: build %s %s, gl texture trace level %d (see POSTPROCESSING_GL_TRACE)\n", __DATE__, __TIME__, GLTrace::Level());
 
-	mSystem.Scene->OnChange.Add(this, (FBCallback)&PostProcessingManager::EventSceneChange);
+	FBApplication& application = FBApplication::TheOne();
+	FBSystem& system = FBSystem::TheOne();
+	FBEvaluateManager& evaluateManager = FBEvaluateManager::TheOne();
 
-	mSystem.OnUIIdle.Add(this, (FBCallback)&PostProcessingManager::OnUIIdle);
+	application.OnFileNew.Add(this, (FBCallback)&PostProcessingManager::EventFileNewBegin);
+	application.OnFileNewCompleted.Add(this, (FBCallback)&PostProcessingManager::EventFileNew);
+	application.OnFileMerge.Add(this, (FBCallback)&PostProcessingManager::EventFileMerge);
+	application.OnFileOpen.Add(this, (FBCallback)&PostProcessingManager::EventFileOpen);
+	application.OnFileOpenCompleted.Add(this, (FBCallback)&PostProcessingManager::EventFileOpenComplete);
+#if(PRODUCT_VERSION >= 2018)
+	application.OnOverrideFileOpen.Add(this, (FBCallback)&PostProcessingManager::EventFileOpenOverride);
+#endif
 
-	mSystem.OnVideoFrameRendering.Add(this, (FBCallback)&PostProcessingManager::OnVideoFrameRendering);
+	system.Scene->OnChange.Add(this, (FBCallback)&PostProcessingManager::EventSceneChange);
 
-	FBEvaluateManager::TheOne().OnRenderingPipelineEvent.Add(this, (FBCallback)&PostProcessingManager::OnPerFrameRenderingPipelineCallback);
+	system.OnUIIdle.Add(this, (FBCallback)&PostProcessingManager::OnUIIdle);
+
+	system.OnVideoFrameRendering.Add(this, (FBCallback)&PostProcessingManager::OnVideoFrameRendering);
+	evaluateManager.OnEvaluationPipelineEvent.Add(this, (FBCallback)&PostProcessingManager::OnPerFrameEvaluationPipelineCallback);
+	evaluateManager.OnSynchronizationEvent.Add(this, (FBCallback)&PostProcessingManager::OnPerFrameSynchronizationCallback);
+	evaluateManager.OnRenderingPipelineEvent.Add(this, (FBCallback)&PostProcessingManager::OnPerFrameRenderingPipelineCallback);
 
     return true;
+}
+
+void PostProcessingManager::LoadShaderTextInsertions()
+{
+	constexpr const char* KEYWORD_HEADER{ "INSERT: HEADER" };
+	constexpr const char* KEYWORD_IMAGE_CROP{ "INSERT: APPLY_IMAGE_CROP" };
+	constexpr const char* KEYWORD_MASKING{ "INSERT: APPLY_MASKING" };
+
+	const std::filesystem::path INSERT_HEADER{ L"GLSL/insert_header.glslf" };
+	const std::filesystem::path INSERT_IMAGE_CROP{ L"GLSL/insert_image_crop.glslf" };
+	const std::filesystem::path INSERT_MASKING{ L"GLSL/insert_masking.glslf" };
+
+	const auto loadInsertion = [](const char* keyword, const std::filesystem::path& requestedPath)
+	{
+		const auto filePath = FindEffectLocation(requestedPath);
+
+		if (!filePath)
+		{
+			LOGE("Failed to locate shader insertion: %ls\n", requestedPath.c_str());
+			return;
+		}
+
+		if (!GLSLShaderProgram::AddTextInsertionFromFile(keyword, *filePath))
+		{
+			LOGE("Failed to load shader insertion: %ls\n", filePath->c_str());
+		}
+	};
+
+	loadInsertion(KEYWORD_HEADER, INSERT_HEADER);
+	loadInsertion(KEYWORD_IMAGE_CROP, INSERT_IMAGE_CROP);
+	loadInsertion(KEYWORD_MASKING, INSERT_MASKING);
 }
 
 void PostProcessingManager::LoadConfig()
@@ -230,14 +278,13 @@ void PostProcessingManager::LoadConfig()
 
 void PostProcessingManager::OnUIIdle(HISender pSender, HKEvent pEvent)
 {
+	// a fallback for a merge (no completed event) and a cancelled file new / open,
+	//  the file operations run in the UI thread, so an idle means the operation is over
+	EndSceneChange();
 
-	if (true == mFirstRun)
+	if (mFirstRun)
 	{
 		mFirstRun = false;
-
-		//
-		mSystem.OnConnectionNotify.Add(this, (FBCallback)&PostProcessingManager::EventConnNotify);
-		mSystem.OnConnectionDataNotify.Add(this, (FBCallback)&PostProcessingManager::EventConnDataNotify);
 
 		//
 		LoadConfig();
@@ -256,6 +303,14 @@ void PostProcessingManager::OnUIIdle(HISender pSender, HKEvent pEvent)
 		}
 #endif
 	}
+
+	mUIThreadId.store(GetCurrentThreadId());
+
+	// rebuilt shader property schemes make, remove and associate FBProperties
+	PublishPendingSchemes();
+
+	// a selected variation of a user effect could be changed (or animated), show properties that it uses
+	EffectShaderUserObject::UpdateAllVariationPropertiesVisibility();
 
 	//
 #if BROADCAST_PREVIEW == 1
@@ -294,6 +349,29 @@ void PostProcessingManager::OnUIIdle(HISender pSender, HKEvent pEvent)
 #endif
 }
 
+void PostProcessingManager::PublishPendingSchemes()
+{
+	if (!PostEffectBufferShader::HasPendingSchemes())
+		return;
+
+	// NOTE: making and removing FBProperties is a UI change, it must happen in the UI thread (here),
+	//  and the evaluation thread reads the published schemes and their FBProperties, so the evaluation
+	//  of every context is blocked while publishing
+	std::shared_lock rlock(gContextMapMutex);
+
+	std::vector<std::unique_lock<std::mutex>> evaluationLocks;
+	evaluationLocks.reserve(gContextMap.size());
+	for (auto& contextPair : gContextMap)
+	{
+		if (contextPair.second)
+		{
+			evaluationLocks.emplace_back(contextPair.second->LockEvaluation());
+		}
+	}
+
+	PostEffectBufferShader::PublishPendingSchemes();
+}
+
 bool PostProcessingManager::Clear()
 {
     return true;
@@ -301,88 +379,260 @@ bool PostProcessingManager::Clear()
 
 bool PostProcessingManager::Close()
 {
-	mSystem.OnUIIdle.Remove(this, (FBCallback)&PostProcessingManager::OnUIIdle);
+	FBSystem& system = FBSystem::TheOne();
+	FBEvaluateManager& evaluateManager = FBEvaluateManager::TheOne();
+	FBApplication& application = FBApplication::TheOne();
 
-	FBEvaluateManager::TheOne().OnRenderingPipelineEvent.Remove(this, (FBCallback)&PostProcessingManager::OnPerFrameRenderingPipelineCallback);
+	system.OnUIIdle.Remove(this, (FBCallback)&PostProcessingManager::OnUIIdle);
 
-	mApplication.OnFileNewCompleted.Remove(this, (FBCallback)&PostProcessingManager::EventFileNew);
-	mApplication.OnFileOpen.Remove(this, (FBCallback)&PostProcessingManager::EventFileOpen);
-	mApplication.OnFileMerge.Remove(this, (FBCallback)&PostProcessingManager::EventFileMerge);
-	mApplication.OnFileOpenCompleted.Remove(this, (FBCallback)&PostProcessingManager::EventFileOpenComplete);
-
-	mSystem.Scene->OnChange.Remove(this, (FBCallback)&PostProcessingManager::EventSceneChange);
-	mSystem.OnConnectionNotify.Remove(this, (FBCallback)&PostProcessingManager::EventConnNotify);
-	mSystem.OnConnectionDataNotify.Remove(this, (FBCallback)&PostProcessingManager::EventConnDataNotify);
-	mSystem.OnVideoFrameRendering.Remove(this, (FBCallback)&PostProcessingManager::OnVideoFrameRendering);
+	evaluateManager.OnEvaluationPipelineEvent.Remove(this, (FBCallback)&PostProcessingManager::OnPerFrameEvaluationPipelineCallback);
+	evaluateManager.OnSynchronizationEvent.Remove(this, (FBCallback)&PostProcessingManager::OnPerFrameSynchronizationCallback);
+	evaluateManager.OnRenderingPipelineEvent.Remove(this, (FBCallback)&PostProcessingManager::OnPerFrameRenderingPipelineCallback);
+	application.OnFileNew.Remove(this, (FBCallback)&PostProcessingManager::EventFileNewBegin);
+	application.OnFileNewCompleted.Remove(this, (FBCallback)&PostProcessingManager::EventFileNew);
+	application.OnFileMerge.Remove(this, (FBCallback)&PostProcessingManager::EventFileMerge);
+	application.OnFileOpen.Remove(this, (FBCallback)&PostProcessingManager::EventFileOpen);
+	application.OnFileOpenCompleted.Remove(this, (FBCallback)&PostProcessingManager::EventFileOpenComplete);
+#if(PRODUCT_VERSION >= 2018)
+	application.OnOverrideFileOpen.Remove(this, (FBCallback)&PostProcessingManager::EventFileOpenOverride);
+#endif
+	system.Scene->OnChange.Remove(this, (FBCallback)&PostProcessingManager::EventSceneChange);
+	system.OnVideoFrameRendering.Remove(this, (FBCallback)&PostProcessingManager::OnVideoFrameRendering);
 
 	//CloseSocket();
+
+	// NOTE: context data (gl buffers, shaders, effect contexts) is intentionally not destroyed. Otherwise it would be
+	//  destroyed with the static map when the plugin is unloaded, after gl contexts and the SDK are already shut down,
+	//  and its destructors would call into them. It is also safe for a pipeline callback that could still be running.
+	//  The process memory is released by the system on exit.
+	mSyncContextData.store(nullptr, std::memory_order_release);
+	mEvaluateContextData.store(nullptr, std::memory_order_release);
+	{
+		std::unique_lock wlock(gContextMapMutex);
+		for (auto& contextPair : gContextMap)
+		{
+			contextPair.second.release();
+		}
+		gContextMap.clear();
+	}
 
     return true;
 }
 
 
-void PostProcessingManager::EventFileNew(HISender pSender, HKEvent pEvent)
+void PostProcessingManager::StopEvaluationOfOutdatedPanes(bool isSceneChangeBegin)
 {
-	// clear all pointers (start point)
+	if (isSceneChangeBegin)
+	{
+		// NOTE: panes that the render thread collects during the change still point to the old scene components,
+		//  the evaluation is off until the change ends (see EndSceneChange)
+		SceneGeneration::BeginChange();
+		skipRender = true;
+	}
 
-	//ClearOutputCompositePtr();
-	//mSettings = nullptr;
+	// cached FBProperties of property schemes and evaluation panes (cameras, post process data) are not valid anymore
+	SceneGeneration::Bump();
+
+	std::vector<PostProcessContextData*> contexts;
+	{
+		std::shared_lock rlock(gContextMapMutex);
+		contexts.reserve(gContextMap.size());
+		for (auto& contextPair : gContextMap)
+		{
+			if (contextPair.second)
+			{
+				contexts.push_back(contextPair.second.get());
+			}
+		}
+	}
+
+	// NOTE: the evaluation checks the generation under its lock, so once the lock is taken here, an evaluation
+	//  that is in progress is finished and a next one skips the outdated panes. The context data is never destroyed
+	for (PostProcessContextData* contextData : contexts)
+	{
+		contextData->SetNeedToResetPaneSettings(true);
+		std::unique_lock<std::mutex> evaluationLock = contextData->LockEvaluation();
+
+		// the pane contexts are reset on a next Synchronize only, while a deleted component (a user effect object)
+		//  is destroyed right after this event. A repaint before the Synchronize renders the prepared chain,
+		//  and the next RenderBeforeRender marks the panes current again, so drop the chains here
+		contextData->ResetRenderedEffectChains();
+	}
 }
 
-void PostProcessingManager::EventFileOpen(HISender pSender, HKEvent pEvent)
+void PostProcessingManager::EndSceneChange()
 {
-	//mSettings = nullptr;
-	skipRender = true;
+	if (!SceneGeneration::IsChanging())
+		return;
+
+	// panes collected during the change are outdated, the next render collects new ones and enables the evaluation
+	if (SceneGeneration::EndChange())
+	{
+		std::shared_lock rlock(gContextMapMutex);
+		for (auto& contextPair : gContextMap)
+		{
+			if (contextPair.second)
+			{
+				contextPair.second->SetNeedToResetPaneSettings(true);
+			}
+		}
+	}
+	skipRender = false;
+}
+
+void PostProcessingManager::EventFileNewBegin(HISender pSender, HKEvent pEvent)
+{
+	// nothing is destroyed yet
+	StopEvaluationOfOutdatedPanes(true);
 }
 
 void PostProcessingManager::EventFileMerge(HISender pSender, HKEvent pEvent)
 {
-	//mSettings = nullptr;
-	//mSettingsMerge = true;
-	
+	// a merge could replace a post process data, a camera or a user effect object
+	// NOTE: there is no merge completed event, the change ends on the next UI idle (see OnUIIdle)
+	StopEvaluationOfOutdatedPanes(true);
+}
+
+void PostProcessingManager::EventFileNew(HISender pSender, HKEvent pEvent)
+{
+	EndSceneChange();
+}
+
+void PostProcessingManager::EventFileOpen(HISender pSender, HKEvent pEvent)
+{
+	// nothing is destroyed yet
+	StopEvaluationOfOutdatedPanes(true);
+}
+
+void PostProcessingManager::EventFileOpenOverride(HISender pSender, HKEvent pEvent)
+{
+#if(PRODUCT_VERSION >= 2018)
+	FBEventOverrideFileOpen lEvent(pEvent);
+	SetCurrentFileOpenPath(lEvent.FilePath.AsString());
+#endif
 }
 
 void PostProcessingManager::EventFileOpenComplete(HISender pSender, HKEvent pEvent)
 {
-	//mSettings = nullptr;
-	skipRender = false;
+#if(PRODUCT_VERSION < 2018)
+	// NOTE: there is no OnOverrideFileOpen in 2017, the path is known only after the scene is loaded
+	SetCurrentFileOpenPath(FBApplication::TheOne().FBXFileName.AsString());
+#endif
+	EndSceneChange();
 }
 
 
 void PostProcessingManager::EventSceneChange(HISender pSender, HKEvent pEvent)
 {
+	FBEventSceneChange sceneEvent(pEvent);
+
+	switch (sceneEvent.Type)
+	{
+	case kFBSceneChangeRenamed:
+	case kFBSceneChangeRenamedPrefix:
+	case kFBSceneChangeRenamedUnique:
+	case kFBSceneChangeRenamedUniquePrefix:
+	{
+		// a user effect keeps a hash of its name as a key of the effect property values
+		FBComponent* components[] = { sceneEvent.Component, sceneEvent.ChildComponent };
+		for (FBComponent* component : components)
+		{
+			// NOTE: FBCast does not validate the type, any renamed component would be reinterpreted as a user object
+			if (component && component->Is(EffectShaderUserObject::TypeInfo))
+			{
+				static_cast<EffectShaderUserObject*>(component)->InvalidateNameHash();
+			}
+		}
+	} break;
+	// NOTE: a delete (FBDelete, the navigator, python) sends Detach only, Destroy is never sent for it (MoBu 2025),
+	//  the component is still valid at Detach
+	case kFBSceneChangeDetach:
+	case kFBSceneChangeDestroy:
+	{
+		// property schemes could keep FBProperties of the destroyed component (merge replace, delete, python)
+		FBComponent* components[] = { sceneEvent.Component, sceneEvent.ChildComponent };
+		for (FBComponent* component : components)
+		{
+			// a camera and a post process data could be used by the evaluation panes
+			// NOTE: a texture connected to an effect sampler is kept as a raw pointer in the collected property values,
+			//  the prepared chains are dropped (see ResetRenderedEffectChains) and the next evaluation reads the connections again
+			if (component && (component->Is(PostPersistentData::TypeInfo) || component->Is(EffectShaderUserObject::TypeInfo)
+				|| component->Is(FBCamera::TypeInfo) || component->Is(FBTexture::TypeInfo)))
+			{
+				StopEvaluationOfOutdatedPanes(false);
+				break;
+			}
+		}
+	} break;
+	default:
+		break;
+	}
 }
 
 
 
-void PostProcessingManager::EventConnDataNotify(HISender pSender, HKEvent pEvent)
+PostProcessContextData* PostProcessingManager::GetCurrentContextData()
 {
-	
-}
+	HGLRC hContext = wglGetCurrentContext();
+	if (!hContext)
+		return nullptr;
 
-void PostProcessingManager::EventConnNotify(HISender pSender, HKEvent pEvent)
-{
-	
+	std::shared_lock lock(gContextMapMutex); // many readers allowed concurrently
+	auto it = gContextMap.find(hContext);
+	return it != gContextMap.end() ? it->second.get() : nullptr;
 }
-
 
 void PostProcessingManager::OnPerFrameSynchronizationCallback(HISender pSender, HKEvent pEvent)
 {
 	FBEventEvalGlobalCallback lFBEvent(pEvent);
 	if (lFBEvent.GetTiming() == kFBGlobalEvalCallbackSyn)
 	{
+		const int enterId = mFrameGate.GetEnterId();
+		ENSURE(enterId == 0);
+		mFrameGate.Reset();
+
 		///
 		// This callback occurs when both rendering and evaluation pipeline are stopped,
 		// plugin developer could add some lightweight scene modification tasks here
-		// and no need to worry complicated thread issues. 
+		// and no need to worry complicated thread issues.
 		//
 
+		// NOTE: property schemes are published in OnUIIdle, FBProperties must be made and removed in the UI thread
+		if (!mIsSyncThreadLogged)
+		{
+			mIsSyncThreadLogged = true;
+			LOGI("[PostProcessing] threads: synchronization callback %lu, UI idle %lu, rendering %lu\n",
+				static_cast<unsigned long>(GetCurrentThreadId()), mUIThreadId.load(), mRenderThreadId.load());
+		}
+
+		if (PostProcessContextData* pContextData =
+			mSyncContextData.load(std::memory_order_acquire))
+		{
+			pContextData->Synchronize();
+			mEvaluateContextData.store(pContextData, std::memory_order_release);
+		}
 	}
 }
 
 void PostProcessingManager::OnPerFrameEvaluationPipelineCallback(HISender pSender, HKEvent pEvent)
 {
+	FBEventEvalGlobalCallback lFBEvent(pEvent);
+
+	const FBGlobalEvalCallbackTiming timing = lFBEvent.GetTiming();
 	
+	if (timing == FBGlobalEvalCallbackTiming::kFBGlobalEvalCallbackAfterDAG)
+	{
+		// TODO: this is not context based, we have to evaluate once
+		// and reuse in every context !
+		if (PostProcessContextData* evalContext = mEvaluateContextData.load(std::memory_order_acquire))
+		{
+			FBEvaluateInfo* evalInfo = lFBEvent.GetEvaluateInfo();
+			FBTime systemTime = evalInfo->GetSystemTime();
+			FBTime localTime = evalInfo->GetLocalTime();
+
+			evalContext->Evaluate(systemTime, localTime, evalInfo);
+		}
+	}
 }
 
 
@@ -393,126 +643,95 @@ void PostProcessingManager::OnPerFrameEvaluationPipelineCallback(HISender pSende
 void PostProcessingManager::CheckForAContextChange()
 {
 	HGLRC hContext = wglGetCurrentContext();
+	if (!hContext)
+		return;
 
-	if (0 == gCurrentContext)
+	// fast path: context already exists (the common case every frame)
 	{
-		// initialize for the first time
-		gCurrentContext = hContext;
+		std::shared_lock rlock(gContextMapMutex);
+		if (gContextMap.count(hContext))
+			return;
 	}
 
-	auto iter = gContextMap.find(hContext);
-
-	if (iter == end(gContextMap))
+	// slow path: new context, take exclusive lock and insert
+	std::unique_lock wlock(gContextMapMutex);
+	auto& entry = gContextMap.try_emplace(hContext, nullptr).first->second;
+	if (!entry) // double-check after acquiring exclusive lock
 	{
-		PostProcessContextData *newData = new PostProcessContextData();
-		newData->Init();
-		gContextMap.insert(std::make_pair(hContext, newData));
-	}
-
-	if (hContext != gCurrentContext)
-	{
-		gCurrentContext = hContext;
-		FBTrace("> !! CHANGE CONTEXT !!\n");
-	}
-}
-
-
-void PostProcessingManager::PreRenderFirstEntry()
-{
-	CheckForAContextChange();
-
-	auto iter = gContextMap.find(gCurrentContext);
-
-	if (iter != end(gContextMap))
-	{
-		iter->second->PreRenderFirstEntry();
+		entry = std::make_unique<PostProcessContextData>();
+		entry->Init();
+		LOGI("PostProcessing: created context data for HGLRC=%p\n", (void*)hContext);
+		GLTrace::ProbeSharing("new context data");
 	}
 }
-
 
 void PostProcessingManager::OnPerFrameRenderingPipelineCallback(HISender pSender, HKEvent pEvent)
 {
-
 	if (skipRender)
 		return;
 
 	FBEventEvalGlobalCallback lFBEvent(pEvent);
 
 	// check for a context change here
-	if (mEnterId < 1 && lFBEvent.GetTiming() == kFBGlobalEvalCallbackBeforeRender)
+	if (lFBEvent.GetTiming() == kFBGlobalEvalCallbackBeforeRender)
 	{
-		PreRenderFirstEntry();
+		mFrameGate.Enter();
+	}
+	else if (lFBEvent.GetTiming() == kFBGlobalEvalCallbackAfterRender)
+	{
+		mFrameGate.Leave();
+	}
+	if (mFrameGate.IsFirstEnter())
+	{
+		CheckForAContextChange();
 	}
 
-	auto iter = gContextMap.find(gCurrentContext);
-
-	if (iter == end(gContextMap))
-	{
+	PostProcessContextData* pContextData = GetCurrentContextData();
+	if (!pContextData)
 		return;
-	}
-
-	bool usePostProcessing = false;
-
-	for (int i = 0; i<iter->second->mLastPaneCount; ++i)
-	{
-		if (nullptr != iter->second->mPaneSettings[i])
-		{
-			usePostProcessing = true;
-			break;
-		}
-	}
-
 	
 	switch (lFBEvent.GetTiming())
 	{
 	case kFBGlobalEvalCallbackBeforeRender:
 		{
-		if (iter->second->mViewerViewport[2] <= 1 || iter->second->mViewerViewport[3] <= 1)
-		{
-			usePostProcessing = false;
-		}
-
-			mLastProcessCompositions = usePostProcessing;
-			iter->second->RenderBeforeRender(usePostProcessing, false);
+			mRenderThreadId.store(GetCurrentThreadId());
+			mSyncContextData.store(pContextData, std::memory_order_release);
+			pContextData->SetVideoRendering(mVideoRendering.load(std::memory_order_acquire));
+			pContextData->RenderBeforeRender();
 			
-			if (true == mDoVideoClipTimewrap)
+			if (mDoVideoClipTimewrap)
 			{
 				PrepVideoClipsTimeWrap();
 			}
-			
-
 		} break;
 	case kFBGlobalEvalCallbackAfterRender:
 		{
-			//
-			// This callback occurs just before swapping GL back/front buffers. 
-			// User could do some special effect, HUD or buffer download (via PBO) here. 
-			//
-			
-			//
-			// Start PostProcessRenderer task cycle profiling, 
-			//
 			FBProfilerHelper lProfiling(FBProfiling_TaskCycleIndex(PostProcessRenderer), FBGetDisplayInfo(), FBGetRenderingTaskCycle());
 
-			iter->second->RenderAfterRender(usePostProcessing, false);
+			FBEvaluateInfo* evalInfo = lFBEvent.GetEvaluateInfo();
+			FBTime systemTime = evalInfo->GetSystemTime();
+			FBTime localTime = evalInfo->GetLocalTime();
 
+			pContextData->RenderAfterRender(systemTime, localTime, evalInfo);
 		} break;
 
 	default:
 		break;
 	}
-
-	CHECK_GL_ERROR();
 }
 
 
 bool PostProcessingManager::ExternalRenderAfterRender()
 {
-	auto iter = gContextMap.find(gCurrentContext);
+	FBProfilerHelper lProfiling(FBProfiling_TaskCycleIndex(PostProcessRenderer), FBGetDisplayInfo(), FBGetRenderingTaskCycle());
 
-	if (iter != end(gContextMap))
+	if (PostProcessContextData* pContextData = GetCurrentContextData())
 	{
-		return iter->second->RenderAfterRender(mLastProcessCompositions, false);
+		FBSystem& system = FBSystem::TheOne();
+		FBTime systemTime = system.SystemTime;
+		FBTime localTime = system.LocalTime;
+
+		return pContextData->RenderAfterRender(systemTime, localTime, FBGetDisplayInfo());
 	}
 	return false;
 }
@@ -523,33 +742,37 @@ void PostProcessingManager::OnVideoFrameRendering(HISender pSender, HKEvent pEve
 
 	if (levent.GetState() == FBEventVideoFrameRendering::eBeginRendering)
 	{
-		PreRenderFirstEntry();
+		// NOTE: the video is not necessarily rendered in the gl context that is current here,
+		//  the context data that renders the video picks up the state in OnPerFrameRenderingPipelineCallback
+		mVideoRendering.store(true, std::memory_order_release);
+		GLTrace::ProbeSharing("video begin");
 
-		auto iter = gContextMap.find(gCurrentContext);
-		if (iter == end(gContextMap))
-			return;
-
+		LOGI("[PP VIDEO] manager: video rendering begins, current gl context %p, evaluate data %p\n",
+			(void*)wglGetCurrentContext(), (void*)mEvaluateContextData.load(std::memory_order_acquire));
 		// turn off preview mode and switch quality settings if needed
-		iter->second->mVideoRendering = true;
-		
 		PushUpperLowerClipForEffects();
 	}
 	else if (levent.GetState() == FBEventVideoFrameRendering::eEndRendering)
 	{
-		auto iter = gContextMap.find(gCurrentContext);
-		if (iter == end(gContextMap))
-			return;
+		mVideoRendering.store(false, std::memory_order_release);
+		GLTrace::ProbeSharing("video end");
 
+		LOGI("[PP VIDEO] manager: video rendering ends, current gl context %p\n", (void*)wglGetCurrentContext());
+
+		// the context that is current here gets back to the real-time mode right away, others on their next render
+		if (PostProcessContextData* pContextData = GetCurrentContextData())
+		{
+			pContextData->SetVideoRendering(false);
+		}
 		// turn on back preview mode and display quality settings
-		iter->second->mVideoRendering = false;
 		PopUpperLowerClipForEffects();
 	}
 }
 
 void PostProcessingManager::PrepVideoClipsTimeWrap()
 {
-
-	FBScene *pScene = mSystem.Scene;
+	FBSystem& system = FBSystem::TheOne();
+	FBScene *pScene = system.Scene;
 
 	for (int i = 0, count = pScene->VideoClips.GetCount(); i < count; ++i)
 	{
@@ -585,7 +808,7 @@ void PostProcessingManager::PrepVideoClipsTimeWrap()
 			{
 				FBPropertyAnimatableDouble *animprop = (FBPropertyAnimatableDouble*)prop;
 
-				FBTime currTime = mSystem.LocalTime;
+				FBTime currTime = system.LocalTime;
 				double dvalue;
 
 				animprop->GetAnimationNode()->Evaluate(&dvalue, currTime);
@@ -774,7 +997,8 @@ void Manager_PostProcessing::SendPreview(PostEffectBuffers *buffers)
 */
 void PostProcessingManager::PushUpperLowerClipForEffects()
 {
-	FBScene *pScene = mSystem.Scene;
+	FBSystem& system = FBSystem::TheOne();
+	FBScene *pScene = system.Scene;
 
 	// let's find a clip values
 
@@ -821,7 +1045,8 @@ void PostProcessingManager::PushUpperLowerClipForEffects()
 
 void PostProcessingManager::PopUpperLowerClipForEffects()
 {
-	FBScene *pScene = mSystem.Scene;
+	FBSystem& system = FBSystem::TheOne();
+	FBScene *pScene = system.Scene;
 	//
 
 	for (int i = 0, count = pScene->UserObjects.GetCount(); i < count; ++i)

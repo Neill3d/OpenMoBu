@@ -14,7 +14,7 @@ Please post issues and feature requests to this [github repository issues sectio
 ---
  Note! Please have a look at the repository Wiki pages for more information about setup and scripts/plugins
 
-[Documentation pages](https://docs.openmobu.org/)
+[Documentation pages](https://openmobu.gitbook.io)
 
 ## Introduction webinars
 * Part 1 - https://youtu.be/sgzunIbNcp4

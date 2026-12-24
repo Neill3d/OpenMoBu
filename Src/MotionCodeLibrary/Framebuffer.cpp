@@ -13,6 +13,7 @@ Licensed under The "New" BSD License - https://github.com/Neill3d/OpenMoBu/blob/
 #include	<stdio.h>
 
 #include	"FrameBuffer.h"
+#include	"gl_texture_trace.h"
 #include	"checkglerror.h"
 #include	"Logger.h"
 
@@ -78,7 +79,7 @@ void FrameBuffer::RemoveFlag(const int flag)
 	mFlags &= ~(flag);
 }
 
-bool FrameBuffer::IsFlag(const int flag)
+bool FrameBuffer::IsFlag(const int flag) const
 {
 	return ( (mFlags & flag) != 0);
 }
@@ -433,7 +434,10 @@ void FrameBuffer::CleanUpAttachment( AttachmentObject &object )
 		if (object.target == GL_RENDERBUFFER)
 			glDeleteRenderbuffers(1, &object.id);
 		else
+		{
+			GLTrace::Delete(object.id, "FrameBuffer");
 			glDeleteTextures(1, &object.id);
+		}
 
 		object.id = 0;
 	}
@@ -460,7 +464,12 @@ bool FrameBuffer::Bind (const int customColorAttachmentIndex) const
 	{
 		glDrawBuffer(GL_NONE);
 	}
-	if (mNumberOfColorAttachments == 1)
+	else if (customColorAttachmentIndex >= 0)
+	{
+		const int indexOffset = (customColorAttachmentIndex >= 0) ? customColorAttachmentIndex : 0;
+		glDrawBuffer(GL_COLOR_ATTACHMENT0 + indexOffset);
+	}
+	else if (mNumberOfColorAttachments == 1)
 	{
 		glDrawBuffer( GL_COLOR_ATTACHMENT0 );
 	}
@@ -468,11 +477,6 @@ bool FrameBuffer::Bind (const int customColorAttachmentIndex) const
 	{
 		GLenum buffers [] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
 		glDrawBuffers( 2, buffers );
-	}
-	else
-	{
-		const int indexOffset = (customColorAttachmentIndex >= 0) ? customColorAttachmentIndex : 0;
-		glDrawBuffer(GL_COLOR_ATTACHMENT0 + indexOffset);
 	}
 	
 	return true;
@@ -484,7 +488,6 @@ bool FrameBuffer::UnBind ( bool genMipmaps, [[maybe_unused]]GLenum target ) cons
 	if ( mFrameBuffer == 0 )
 		return false;
 
-	
 	glFlush ();
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	
@@ -508,7 +511,10 @@ unsigned FrameBuffer::CreateTexture2D ( const int width, const int height, GLenu
 	GLuint	tex = (useId) ? *useId : 0;
 
 	if (tex == 0)
+	{
 		glGenTextures   ( 1, &tex );
+		GLTrace::Gen(tex, "FrameBuffer");
+	}
 
     glBindTexture   ( GL_TEXTURE_2D, tex );
 	if (true == unpackAlignment)

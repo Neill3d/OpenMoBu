@@ -2,10 +2,21 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 
 #define MyAppName "OpenMoBu for Autodesk® MotionBuilder®"
-#define MyAppVersion "2025.1"
+#define MyAppVersion "2027.0"
 #define MyAppPublisher "Neill3d"
 #define MyAppURL "http://openmobu.org"
-#define MyAppExeName "Setup_OpenMoBu_2025_1"
+#define MyAppExeName "Setup_OpenMoBu_2027_0"
+
+; Visual C++ runtime for the plugins, Src\build_plugins.bat copies it from Visual Studio
+#define VCRedist "..\Build\redist\vc_redist.x64.exe"
+#ifnexist VCRedist
+  #error Build\redist\vc_redist.x64.exe is not found, run Src\build_plugins.bat first
+#endif
+#define VCMajor
+#define VCMinor
+#define VCBuild
+#define VCRevision
+#expr GetVersionComponents(VCRedist, VCMajor, VCMinor, VCBuild, VCRevision)
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"; InfoBeforeFile:"infoBefore_en.txt"; InfoAfterFile: "infoAfter_en.txt"
@@ -27,7 +38,7 @@ CreateAppDir=yes
 OutputBaseFilename={#MyAppExeName}
 Compression=lzma
 SolidCompression=yes
-AppCopyright=Copyright (C) 2019-2025 Neill3d
+AppCopyright=Copyright (C) 2019-2026 Neill3d
 WizardImageFile=Neill3d2.bmp
 WizardImageStretch=no
 WizardSmallImageFile=Neill3d_sm.bmp
@@ -49,6 +60,8 @@ Name: "2022"; Description: "MotionBuilder 2022"
 Name: "2023"; Description: "MotionBuilder 2023"
 Name: "2024"; Description: "MotionBuilder 2024"
 Name: "2025"; Description: "MotionBuilder 2025"
+Name: "2026"; Description: "MotionBuilder 2026"
+Name: "2027"; Description: "MotionBuilder 2027"
 
 ;Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
@@ -73,6 +86,10 @@ Name: "MotionBuilder2024"; Description: "MotionBuilder 2024 plugins"; Types: 202
 ; full 2024 custom;
 Name: "MotionBuilder2025"; Description: "MotionBuilder 2025 plugins"; Types: 2025
 ; full 2025 custom;
+Name: "MotionBuilder2026"; Description: "MotionBuilder 2026 plugins"; Types: 2026
+; full 2026 custom;
+Name: "MotionBuilder2027"; Description: "MotionBuilder 2027 plugins"; Types: 2027
+; full 2027 custom;
 
 [Tasks]
 Name: envPath; Description: "Add to PATH variable" 
@@ -98,6 +115,7 @@ Name: lockCamera; GroupDescription: "Plugins:"; Description: "Lock Camera Manipu
 
 Name: graphics; GroupDescription: "Plugins:"; Description: "Graphics"
 Name: graphics\postProcessing; GroupDescription: "Plugins:"; Description: "Post Processing FX";
+Name: graphics\postProcessing\aa_postfx; GroupDescription: "Plugins:"; Description: "AA LensCandy effects (startup script and main menu)"; Components: MotionBuilder2025 or MotionBuilder2026 or MotionBuilder2027
 Name: graphics\colorsRenderer; GroupDescription: "Plugins:"; Description: "Colors Renderer";
 Name: graphics\superDynamicLighting; GroupDescription: "Plugins:"; Description: "Super Dynamic Lighting Shader";
 Name: graphics\calculateNormals; GroupDescription: "Plugins:"; Description: "Shading Auto Normals Solver";
@@ -117,6 +135,9 @@ Name: scripts\references; GroupDescription: "Scripts:"; Description: "StartUp Re
 Name: scripts\actions; GroupDescription: "Scripts:"; Description: "Action Scripts";
 
 [Files]
+; first in the list, it is extracted only when the runtime has to be installed (see InstallVCRuntime)
+Source: "{#VCRedist}"; Flags: dontcopy
+
 
 ; 2017
 
@@ -390,10 +411,93 @@ Source: "..\Build\bin\2025\plugins\FBX\FBXExt_ReferencesFix.dll"; DestDir: "{app
 Source: "..\Build\bin\2025\plugins\GLSL\*"; DestDir: "{app}\bin\x64\plugins\GLSL\"; Flags: ignoreversion; Components: MotionBuilder2025
 Source: "..\Build\bin\2025\plugins\GLSL_CS\*"; DestDir: "{app}\bin\x64\plugins\GLSL_CS\"; Flags: ignoreversion; Components: MotionBuilder2025
 Source: "..\Build\bin\2025\plugins\GLSL_FX\*"; DestDir: "{app}\bin\x64\plugins\GLSL_FX\"; Flags: ignoreversion; Components: MotionBuilder2025
+Source: "..\PythonScripts\Startup_PostFX\*"; Excludes: "__pycache__\*,make_*.py,glsl_check.py,\aa_postfx\GLSL\src\*"; DestDir: "{app}\bin\config\PythonStartup_PostFX\"; Flags: ignoreversion recursesubdirs; Components: MotionBuilder2025; Tasks: graphics\postProcessing\aa_postfx
 Source: "..\PythonScripts\Startup\*"; DestDir: "{app}\bin\config\PythonStartup\"; Flags: ignoreversion; Components: MotionBuilder2025; Tasks: scripts\startup
 Source: "..\PythonScripts\Startup_Qt5\*"; DestDir: "{app}\bin\config\PythonStartup\"; Flags: ignoreversion; Components: MotionBuilder2025; Tasks: scripts\startup
 Source: "..\PythonScripts\Startup_Qt5\MBFileRefAdvanced\*"; DestDir: "{app}\bin\config\PythonStartup\MBFileRefAdvanced\"; Flags: ignoreversion; Components: MotionBuilder2025; Tasks: scripts\references
 Source: "..\PythonScripts\Actions\*"; DestDir: "{app}\bin\config\Scripts\OpenMobu\"; Flags: ignoreversion; Components: MotionBuilder2025; Tasks: scripts\actions
+
+; 2026
+
+Source: "..\Build\bin\2026\plugins\box_poseReader.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: relationConstraintBox\poseReader
+Source: "..\Build\bin\2026\plugins\box_poseTransform.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: relationConstraintBox\poseTransform
+Source: "..\Build\bin\2026\plugins\box_rayIntersect.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: relationConstraintBox\rayIntersect
+Source: "..\Build\bin\2026\plugins\box_RBF.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: relationConstraintBox\boxRBF
+Source: "..\Build\bin\2026\plugins\box_spring.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: relationConstraintBox\boxSpring
+
+Source: "..\Build\bin\2026\plugins\constraint_attachment.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: constraint\attachmentConstraint
+Source: "..\Build\bin\2026\plugins\constraint_driven.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: constraint\drivenConstraint
+Source: "..\Build\bin\2026\plugins\constraint_twistextraction.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: constraint\twistExtraction
+
+Source: "..\Build\bin\2026\plugins\device_faceCap.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: device\faceCap
+Source: "..\Build\bin\2026\plugins\device_projectTango.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: device\projectTango
+
+Source: "..\Build\bin\2026\plugins\manip_lockcamera.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: lockCamera
+Source: "..\Build\bin\2026\plugins\manager_CameraLinkVis.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: linkVisCamera
+
+Source: "..\Build\bin\2026\plugins\renderer_colors.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: graphics\colorsRenderer
+Source: "..\Build\bin\2026\plugins\manager_PostProcessing.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: graphics\postProcessing
+Source: "..\Build\bin\2026\plugins\shader_SuperDynamicLighting.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: graphics\superDynamicLighting
+Source: "..\Build\bin\2026\plugins\solver_calculateNormals.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: graphics\calculateNormals
+Source: "..\Build\bin\2026\plugins\texture_advanceBlend.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: graphics\textures
+Source: "..\Build\bin\2026\plugins\shader_GPUParticles.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: graphics\GPUParticles
+
+Source: "..\Build\bin\2026\plugins\tool_BlendShape.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: blendshape
+Source: "..\Build\bin\2026\plugins\misc_VolumeCalculator.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: volumeCalculator
+
+Source: "..\Build\bin\2026\plugins\manager_References.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: references\manager
+Source: "..\Build\bin\2026\plugins\FBX\FBXExt_ReferencesFix.dll"; DestDir: "{app}\bin\x64\plugins\FBX\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: references\extension
+
+
+Source: "..\Build\bin\2026\plugins\GLSL\*"; DestDir: "{app}\bin\x64\plugins\GLSL\"; Flags: ignoreversion; Components: MotionBuilder2026
+Source: "..\Build\bin\2026\plugins\GLSL_CS\*"; DestDir: "{app}\bin\x64\plugins\GLSL_CS\"; Flags: ignoreversion; Components: MotionBuilder2026
+Source: "..\Build\bin\2026\plugins\GLSL_FX\*"; DestDir: "{app}\bin\x64\plugins\GLSL_FX\"; Flags: ignoreversion; Components: MotionBuilder2026
+Source: "..\PythonScripts\Startup_PostFX\*"; Excludes: "__pycache__\*,make_*.py,glsl_check.py,\aa_postfx\GLSL\src\*"; DestDir: "{app}\bin\config\PythonStartup_PostFX\"; Flags: ignoreversion recursesubdirs; Components: MotionBuilder2026; Tasks: graphics\postProcessing\aa_postfx
+Source: "..\PythonScripts\Startup\*"; DestDir: "{app}\bin\config\PythonStartup\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: scripts\startup
+Source: "..\PythonScripts\Startup_Qt5\*"; DestDir: "{app}\bin\config\PythonStartup\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: scripts\startup
+Source: "..\PythonScripts\Startup_Qt5\MBFileRefAdvanced\*"; DestDir: "{app}\bin\config\PythonStartup\MBFileRefAdvanced\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: scripts\references
+Source: "..\PythonScripts\Actions\*"; DestDir: "{app}\bin\config\Scripts\OpenMobu\"; Flags: ignoreversion; Components: MotionBuilder2026; Tasks: scripts\actions
+
+; 2027
+
+Source: "..\Build\bin\2027\plugins\box_poseReader.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: relationConstraintBox\poseReader
+Source: "..\Build\bin\2027\plugins\box_poseTransform.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: relationConstraintBox\poseTransform
+Source: "..\Build\bin\2027\plugins\box_rayIntersect.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: relationConstraintBox\rayIntersect
+Source: "..\Build\bin\2027\plugins\box_RBF.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: relationConstraintBox\boxRBF
+Source: "..\Build\bin\2027\plugins\box_spring.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: relationConstraintBox\boxSpring
+
+Source: "..\Build\bin\2027\plugins\constraint_attachment.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: constraint\attachmentConstraint
+Source: "..\Build\bin\2027\plugins\constraint_driven.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: constraint\drivenConstraint
+Source: "..\Build\bin\2027\plugins\constraint_twistextraction.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: constraint\twistExtraction
+
+Source: "..\Build\bin\2027\plugins\device_faceCap.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: device\faceCap
+Source: "..\Build\bin\2027\plugins\device_projectTango.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: device\projectTango
+
+Source: "..\Build\bin\2027\plugins\manip_lockcamera.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: lockCamera
+Source: "..\Build\bin\2027\plugins\manager_CameraLinkVis.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: linkVisCamera
+
+Source: "..\Build\bin\2027\plugins\renderer_colors.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: graphics\colorsRenderer
+Source: "..\Build\bin\2027\plugins\manager_PostProcessing.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: graphics\postProcessing
+Source: "..\Build\bin\2027\plugins\shader_SuperDynamicLighting.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: graphics\superDynamicLighting
+Source: "..\Build\bin\2027\plugins\solver_calculateNormals.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: graphics\calculateNormals
+Source: "..\Build\bin\2027\plugins\texture_advanceBlend.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: graphics\textures
+Source: "..\Build\bin\2027\plugins\shader_GPUParticles.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: graphics\GPUParticles
+
+Source: "..\Build\bin\2027\plugins\tool_BlendShape.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: blendshape
+Source: "..\Build\bin\2027\plugins\misc_VolumeCalculator.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: volumeCalculator
+
+Source: "..\Build\bin\2027\plugins\manager_References.dll"; DestDir: "{app}\bin\x64\plugins\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: references\manager
+Source: "..\Build\bin\2027\plugins\FBX\FBXExt_ReferencesFix.dll"; DestDir: "{app}\bin\x64\plugins\FBX\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: references\extension
+
+
+Source: "..\Build\bin\2027\plugins\GLSL\*"; DestDir: "{app}\bin\x64\plugins\GLSL\"; Flags: ignoreversion; Components: MotionBuilder2027
+Source: "..\Build\bin\2027\plugins\GLSL_CS\*"; DestDir: "{app}\bin\x64\plugins\GLSL_CS\"; Flags: ignoreversion; Components: MotionBuilder2027
+Source: "..\Build\bin\2027\plugins\GLSL_FX\*"; DestDir: "{app}\bin\x64\plugins\GLSL_FX\"; Flags: ignoreversion; Components: MotionBuilder2027
+Source: "..\PythonScripts\Startup_PostFX\*"; Excludes: "__pycache__\*,make_*.py,glsl_check.py,\aa_postfx\GLSL\src\*"; DestDir: "{app}\bin\config\PythonStartup_PostFX\"; Flags: ignoreversion recursesubdirs; Components: MotionBuilder2027; Tasks: graphics\postProcessing\aa_postfx
+Source: "..\PythonScripts\Startup\*"; DestDir: "{app}\bin\config\PythonStartup\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: scripts\startup
+Source: "..\PythonScripts\Startup_Qt5\*"; DestDir: "{app}\bin\config\PythonStartup\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: scripts\startup
+Source: "..\PythonScripts\Startup_Qt5\MBFileRefAdvanced\*"; DestDir: "{app}\bin\config\PythonStartup\MBFileRefAdvanced\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: scripts\references
+Source: "..\PythonScripts\Actions\*"; DestDir: "{app}\bin\config\Scripts\OpenMobu\"; Flags: ignoreversion; Components: MotionBuilder2027; Tasks: scripts\actions
 
 
 
@@ -439,7 +543,7 @@ var
     P: Integer;
 begin
     { Skip if registry entry not exists }
-    if not RegQueryStringValue(HKEY_LOCAL_MACHINE, Key, 'Path', Paths) then
+    if not RegQueryStringValue(HKEY_LOCAL_MACHINE, EnvironmentKey, Key, Paths) then
         exit;
 
     { Skip if string not found in path }
@@ -447,12 +551,63 @@ begin
     if P = 0 then exit;
 
     { Update path variable }
-    Delete(Paths, P - 1, Length(Path) + 1);
+    if P = 1
+    then Delete(Paths, 1, Length(Path) + 1)
+    else Delete(Paths, P - 1, Length(Path) + 1);
 
     { Overwrite path environment variable }
     if RegWriteStringValue(HKEY_LOCAL_MACHINE, EnvironmentKey, Key, Paths)
     then Log(Format('The [%s] removed from PATH: [%s]', [Path, Paths]))
     else Log(Format('Error while removing the [%s] from PATH: [%s]', [Path, Paths]));
+end;
+
+var
+    VCRuntimeNeedsRestart: Boolean;
+
+{ the plugins need the runtime which is not older than the compiler they are built with }
+function IsVCRuntimeInstalled(): Boolean;
+var
+    Installed, Major, Minor, Build: Cardinal;
+    Key: string;
+begin
+    Result := False;
+    Key := 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
+
+    if not RegQueryDWordValue(HKLM64, Key, 'Installed', Installed) or (Installed <> 1) then exit;
+    if not RegQueryDWordValue(HKLM64, Key, 'Major', Major) then exit;
+    if not RegQueryDWordValue(HKLM64, Key, 'Minor', Minor) then exit;
+    if not RegQueryDWordValue(HKLM64, Key, 'Bld', Build) then exit;
+
+    Result := (Major > {#VCMajor})
+      or ((Major = {#VCMajor}) and (Minor > {#VCMinor}))
+      or ((Major = {#VCMajor}) and (Minor = {#VCMinor}) and (Build >= {#VCBuild}));
+end;
+
+procedure InstallVCRuntime();
+var
+    ResultCode: Integer;
+begin
+    if not IsWin64 or IsVCRuntimeInstalled() then exit;
+
+    WizardForm.StatusLabel.Caption := 'Microsoft Visual C++ Runtime...';
+    ExtractTemporaryFile('vc_redist.x64.exe');
+
+    if not Exec(ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+    then ResultCode := -1;
+    Log(Format('Visual C++ runtime setup result: %d', [ResultCode]));
+
+    { 3010 - installed, a restart is required, 1638 - a newer version is already installed }
+    if ResultCode = 3010
+    then VCRuntimeNeedsRestart := True
+    else if (ResultCode <> 0) and (ResultCode <> 1638)
+    then SuppressibleMsgBox(Format('Microsoft Visual C++ Runtime is not installed (code %d).', [ResultCode]) + #13#10
+      + 'OpenMoBu plugins will not load without it. You can install it from https://aka.ms/vs/17/release/vc_redist.x64.exe',
+      mbError, MB_OK, IDOK);
+end;
+
+function NeedRestart(): Boolean;
+begin
+    Result := VCRuntimeNeedsRestart;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -461,12 +616,26 @@ begin
     then begin
       EnvAddPath(MoBuEnvKey, ExpandConstant('{app}') + '\bin\x64\plugins');
     end;
+
+    if CurStep = ssPostInstall then InstallVCRuntime();
+
+    { the AA LensCandy startup script adds the main menu, so its path follows the user choice }
+    if CurStep = ssPostInstall
+    then begin
+      if not WizardIsTaskSelected('graphics\postProcessing\aa_postfx')
+      then EnvRemovePath(MoBuPythonEnvKey, ExpandConstant('{app}') + '\bin\config\PythonStartup_PostFX')
+      else if WizardIsTaskSelected('envPath')
+      then EnvAddPath(MoBuPythonEnvKey, ExpandConstant('{app}') + '\bin\config\PythonStartup_PostFX');
+    end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
     if CurUninstallStep = usPostUninstall
-    then EnvRemovePath(MoBuEnvKey, ExpandConstant('{app}') +'\bin\x64\plugins');
+    then begin
+      EnvRemovePath(MoBuEnvKey, ExpandConstant('{app}') +'\bin\x64\plugins');
+      EnvRemovePath(MoBuPythonEnvKey, ExpandConstant('{app}') + '\bin\config\PythonStartup_PostFX');
+    end;
 end;
 
 function NeedsAddPath(Param: string): boolean;

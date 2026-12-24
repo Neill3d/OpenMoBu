@@ -51,3 +51,16 @@
 * StayOnFloor_2013.py - tool to hold TRS channels movement to avoid foot sliding
 * renamer.py - extended renamer tool for selected models
 
+### Startup_PostFX (MotionBuilder 2025+)
+
+Lens effects by Les Androids Associes for the Post Processing plugin (lens dirt, bokeh DOF, glow, lens flares).
+
+* OpenMoBu_PostFX.py - startup script, adds "OpenMoBu > AA LensCandy..." to the main menu
+* aa_postfx - the effects package, see its README.md
+
+The installer includes it as an option of "Post Processing FX". For a manual setup, add two folders to environment variables and restart MotionBuilder:
+
+* MOTIONBUILDER_PLUGIN_PATH - the folder with manager_PostProcessing.dll and its GLSL folder
+* MOTIONBUILDER_PYTHON_STARTUP - the Startup_PostFX folder
+
+Without the second one the plugin works as usual, only the menu is not added.
